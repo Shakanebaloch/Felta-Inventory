@@ -24,7 +24,7 @@ Felta keeps track of your equipment and what happens to it:
 | Part of Felta | What it is for |
 |---|---|
 | **Sets** | Upload a complete-set PDF, review its parts, then create the physical coresets in your kit. |
-| **Borrowing / Return** | Who has borrowed a coreset, when it is due back, and recording its return. |
+| **Borrowing & Returns** | Who has borrowed a coreset, when it is due back, and recording its return. |
 | **Incidents & Repair** | Reporting broken, damaged or lost equipment, sending it for repair, or requesting a replacement. |
 | **Audit Logs** | An automatic history of every change, who made it and when. You cannot edit it. |
 | **Backup & Restore** | Safe copies of all your data. |

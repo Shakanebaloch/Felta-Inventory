@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react"
+import { useSearchParams } from "react-router"
 import { Card, CardContent } from "@/components/ui/Card"
 import { Button } from "@/components/ui/Button"
 import { Badge } from "@/components/ui/Badge"
@@ -297,8 +298,10 @@ type ModalState =
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export default function Loans({ mode }: { mode?: 'borrowing' | 'returns' }) {
-  const [activeTab, setActiveTab] = useState(mode === 'returns' ? 'returns' : 'loans')
+export default function Loans() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  // The Returns tab is addressable (?tab=returns) so links and refreshes land on it.
+  const activeTab = searchParams.get("tab") === "returns" ? "returns" : "loans"
   const [loans, setLoans] = useState<Loan[]>([])
   const [search, setSearch] = useState("")
   const [statusFilter, setStatusFilter] = useState("")
@@ -377,7 +380,10 @@ export default function Loans({ mode }: { mode?: 'borrowing' | 'returns' }) {
     setStatusFilter("")
   }
   const switchTab = (tab: string) => {
-    setActiveTab(tab)
+    const next = new URLSearchParams(searchParams)
+    if (tab === "returns") next.set("tab", "returns")
+    else next.delete("tab")
+    setSearchParams(next, { replace: true })
     setStatusFilter("") // the status choices differ between the two tabs
   }
 
@@ -392,14 +398,14 @@ export default function Loans({ mode }: { mode?: 'borrowing' | 'returns' }) {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">{mode === 'returns' ? 'Return' : mode === 'borrowing' ? 'Borrowing' : 'Borrowing & Returns'}</h1>
-          <p className="text-muted-foreground">{mode === 'returns' ? 'Coresets and equipment that have been returned.' : 'Manage borrowing workflows and track equipment returns.'}</p>
+          <h1 className="text-2xl font-bold tracking-tight">Borrowing & Returns</h1>
+          <p className="text-muted-foreground">Manage borrowing workflows and track equipment returns.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={exportCsv} disabled={displayLoans.length === 0}>
             <Download className="mr-2 h-4 w-4" />Export CSV
           </Button>
-          {mode !== 'returns' && <Button onClick={() => setModal({ kind: "addLoan" })}><Plus className="mr-2 h-4 w-4" />Log Borrow</Button>}
+          <Button onClick={() => setModal({ kind: "addLoan" })}><Plus className="mr-2 h-4 w-4" />Log Borrow</Button>
         </div>
       </div>
 
@@ -432,8 +438,7 @@ export default function Loans({ mode }: { mode?: 'borrowing' | 'returns' }) {
         </Card>
       </div>
 
-      {!mode && (
-        <div className="flex space-x-1 border-b">
+      <div className="flex space-x-1 border-b">
           {[["loans", "Active Loans"], ["returns", "Returns"]].map(([v, l]) => (
             <button key={v} onClick={() => switchTab(v)}
               className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors ${activeTab === v ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
@@ -443,8 +448,7 @@ export default function Loans({ mode }: { mode?: 'borrowing' | 'returns' }) {
               )}
             </button>
           ))}
-        </div>
-      )}
+      </div>
 
       <Card className="p-4 flex flex-col sm:flex-row gap-4">
         <SearchInput value={search} onChange={setSearch} placeholder="Search loan ID, item, borrower, contact, property number..." />

@@ -189,7 +189,7 @@ The redesigned Inventory starts with a PDF upload, not a general-items list.
   `src/lib/pdfCache.js` (bump `PARSER_VERSION` when parsing rules change). The review dialog in `src/features/Inventory.tsx`
   is intentional: extraction is a heuristic and must be confirmed by the user.
 - **General Inventory was removed from the UI only.** The `inventory_items` table, API and existing rows are untouched so old
-  loans, incidents and repairs remain viewable. `Borrowing` and `Return` are separate routes backed by `src/features/Loans.tsx` with a `mode` prop.
+  loans, incidents and repairs remain viewable. `Borrowing & Returns` is one route backed by `src/features/Loans.tsx`; `?tab=returns` opens the Returns tab.
 - **Audit:** new set/coreset events are logged under the existing `Inventory` module, avoiding a change to the `audit_logs` CHECK constraint.
 
 ## Database rules you must follow

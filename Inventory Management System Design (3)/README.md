@@ -33,7 +33,7 @@ Inventory follows **Set → Coresets → components**:
 2. Review the parts Felta extracted from the PDF and save them. Scanned PDFs are read with the built-in OCR — no internet needed.
 3. Open the set card and click **Add Coreset** to create the physical kits using those parts.
 4. From a coreset row you can view details, edit it, borrow it, report an incident or delete it.
-5. **Borrowing** and **Return** are separate sections; **Incidents** and **Audit Logs** work as before.
+5. **Borrowing & Returns** is one section with **Active Loans** and **Returns** tabs; **Incidents** and **Audit Logs** work as before.
 
 A set cannot be deleted while it still has coresets. The General Inventory list was removed from the interface; existing records and their history are kept in the database.
 

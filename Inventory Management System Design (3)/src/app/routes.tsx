@@ -37,10 +37,10 @@ export const router = createBrowserRouter([
       { index: true, element: <Dashboard /> },
       { path: "inventory", element: <Inventory /> },
       { path: "inventory/:setId", element: <SetDetail /> },
-      // Old links used the combined page; keep them working without a raw 404.
+      // Old links (/loans, /returns) still land on the merged page.
       { path: "loans", element: <Navigate to="/borrowing" replace /> },
-      { path: "borrowing", element: <Loans mode="borrowing" /> },
-      { path: "returns", element: <Loans mode="returns" /> },
+      { path: "borrowing", element: <Loans /> },
+      { path: "returns", element: <Navigate to="/borrowing?tab=returns" replace /> },
       { path: "incidents", element: <Incidents /> },
       { path: "audit", element: <AuditLogs /> },
       { path: "backups", element: <Backups /> },

@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Outlet, NavLink, Link, useLocation } from "react-router"
-import { LayoutDashboard, Package2, Wrench, ArrowLeftRight, PackageCheck, ScrollText, LogOut, Menu, X, Settings as SettingsIcon, ShieldAlert, DatabaseBackup } from "lucide-react"
+import { LayoutDashboard, Package2, Wrench, ArrowLeftRight, ScrollText, LogOut, Menu, X, Settings as SettingsIcon, ShieldAlert, DatabaseBackup } from "lucide-react"
 import feltaLogo from "@/imports/image-removebg-preview__2_.png"
 import NotificationBell from "@/components/NotificationBell"
 import { api, getCurrentUser, USER_UPDATED_EVENT, type AuthUser } from "@/lib/api"
@@ -112,8 +112,7 @@ function SidebarContent({ user, onNavigate }: { user: AuthUser | null; onNavigat
         <nav className="p-4 space-y-1">
           <NavItem to="/" end icon={<LayoutDashboard size={18} />} label="Dashboard" onNavigate={onNavigate} />
           <NavItem to="/inventory" icon={<Package2 size={18} />} label="Sets" onNavigate={onNavigate} />
-          <NavItem to="/borrowing" icon={<ArrowLeftRight size={18} />} label="Borrowing" onNavigate={onNavigate} />
-          <NavItem to="/returns" icon={<PackageCheck size={18} />} label="Return" onNavigate={onNavigate} />
+          <NavItem to="/borrowing" icon={<ArrowLeftRight size={18} />} label="Borrowing & Returns" onNavigate={onNavigate} />
           <NavItem to="/incidents" icon={<Wrench size={18} />} label="Incidents" onNavigate={onNavigate} />
           <NavItem to="/audit" icon={<ScrollText size={18} />} label="Audit Logs" onNavigate={onNavigate} />
         </nav>

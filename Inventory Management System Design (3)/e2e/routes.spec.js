@@ -11,16 +11,16 @@ async function signIn(page) {
   await expect(page).toHaveURL(/\/$/)
 }
 
-test('Borrowing and Return menu links open their own pages', async ({ page }) => {
+test('Borrowing & Returns is one page with both tabs', async ({ page }) => {
   await signIn(page)
 
-  await page.getByRole('link', { name: 'Borrowing', exact: true }).click()
+  await page.getByRole('link', { name: 'Borrowing & Returns', exact: true }).click()
   await expect(page).toHaveURL(/\/borrowing$/)
-  await expect(page.getByRole('heading', { name: 'Borrowing', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Borrowing & Returns', level: 1 })).toBeVisible()
 
-  await page.getByRole('link', { name: 'Return', exact: true }).click()
-  await expect(page).toHaveURL(/\/returns$/)
-  await expect(page.getByRole('heading', { name: 'Return', level: 1 })).toBeVisible()
+  await page.getByRole('button', { name: 'Returns', exact: true }).click()
+  await expect(page).toHaveURL(/\/borrowing\?tab=returns$/)
+  await expect(page.getByRole('columnheader', { name: 'Date Returned' })).toBeVisible()
 })
 
 test('a set detail URL is handled by the app, not by a router 404', async ({ page }) => {

@@ -68,7 +68,7 @@ export default function Dashboard() {
         <SummaryCard title="Sets Uploaded" value={String(summary.sets)} desc={`${summary.parts} parts defined across all PDFs`} icon={<Package2 size={20} className="text-blue-500" />} to="/inventory" />
         <SummaryCard title="Coresets" value={String(summary.coresets)} desc="Physical kits in your inventory" icon={<Boxes size={20} className="text-indigo-500" />} to="/inventory" />
         <SummaryCard title="Borrowed" value={String(summary.borrowed)} desc="Currently on loan" icon={<ArrowUpRight size={20} className="text-amber-500" />} to="/borrowing" />
-        <SummaryCard title="Returned" value={String(summary.returned)} desc="Completed loans" icon={<PackageCheck size={20} className="text-green-600" />} to="/returns" />
+        <SummaryCard title="Returned" value={String(summary.returned)} desc="Completed loans" icon={<PackageCheck size={20} className="text-green-600" />} to="/borrowing?tab=returns" />
         <SummaryCard title="Open Incidents" value={String(summary.openIncidents)} desc={summary.totalIncidentsChange} icon={<TriangleAlert size={20} className="text-red-500" />} to="/incidents" />
       </div>
 
