@@ -3,6 +3,7 @@ dist/
 build/
 .cache/
 .env*
+!.env.example
 .vite/
 vite.config.*.timestamp-*
 *.tsbuildinfo
@@ -11,6 +12,19 @@ logs/
 *.log
 .claude-replay.*
 .tmp-*
+
+# Playwright E2E
+test-results/
+playwright-report/
+
+# Live client data and secrets must never be committed
+database/*.db
+database/*.db-shm
+database/*.db-wal
+database/*.db-journal
+database/.jwt_secret
+database/backups/
+release/
 
 # Platform-managed agentplat state, not project source. In the
 # client-initiated single-repo workspace layout (make's `Path: "."` spec) the

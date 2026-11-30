@@ -2,15 +2,28 @@ import { useState, useEffect } from "react"
 import { Link } from "react-router"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card"
 import { Badge } from "@/components/ui/Badge"
-import { Button } from "@/components/ui/Button"
-import { AlertCircle, FileWarning, ArrowRightLeft, PackageMinus, Activity } from "lucide-react"
+import { Package2, Boxes, ArrowUpRight, PackageCheck, TriangleAlert, Activity } from "lucide-react"
 import { BarChart, Bar, XAxis, Tooltip, ResponsiveContainer } from "recharts"
 import { api } from "@/lib/api"
+import { errorMessage, formatRecent } from "@/lib/utils"
+import ErrorBanner from "@/components/ui/ErrorBanner"
+
+interface TrendDay {
+  name: string
+  incidents: number
+  repairs: number
+}
 
 export default function Dashboard() {
   const [summary, setSummary] = useState({
+    sets: 0,
+    coresets: 0,
+    parts: 0,
+    borrowed: 0,
+    returned: 0,
+    openIncidents: 0,
     totalIncidents: "...",
-    totalIncidentsChange: "+0% from last month",
+    totalIncidentsChange: "",
     brokenItems: "...",
     brokenItemsDesc: "Requires immediate action",
     defectiveItems: "...",
@@ -25,39 +38,38 @@ export default function Dashboard() {
     criticalPriority: 0
   })
 
-  const [chartData, setChartData] = useState([
-    { name: 'Mon', incidents: 4, repairs: 2 },
-    { name: 'Tue', incidents: 3, repairs: 1 },
-    { name: 'Wed', incidents: 2, repairs: 5 },
-    { name: 'Thu', incidents: 7, repairs: 3 },
-    { name: 'Fri', incidents: 1, repairs: 4 },
-    { name: 'Sat', incidents: 0, repairs: 0 },
-    { name: 'Sun', incidents: 0, repairs: 0 },
-  ])
-
+  const [chartData, setChartData] = useState<TrendDay[]>([])
   const [recentLogs, setRecentLogs] = useState<any[]>([])
+  const [activityLoaded, setActivityLoaded] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    // Fetch live dashboard metrics from SQLite backend
-    api.get('/dashboard/summary').then(setSummary).catch(console.error)
-    api.get('/dashboard/queues').then(setQueues).catch(console.error)
-    api.get('/dashboard/trends').then(setChartData).catch(console.error)
-    api.get('/dashboard/recent-activity').then(setRecentLogs).catch(console.error)
+    // One banner for any failure, instead of silent blank cards
+    const fail = (err: unknown) => setError(errorMessage(err))
+    api.get('/dashboard/summary').then(setSummary).catch(fail)
+    api.get('/dashboard/queues').then(setQueues).catch(fail)
+    api.get<TrendDay[]>('/dashboard/trends').then(setChartData).catch(fail)
+    api.get('/dashboard/recent-activity').then(setRecentLogs).then(() => setActivityLoaded(true)).catch(fail)
   }, [])
+
+  const chartIsEmpty = chartData.every(d => d.incidents === 0 && d.repairs === 0)
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
-        <p className="text-muted-foreground">Overview of the organization's inventory and incident reports.</p>
+        <p className="text-muted-foreground">Overview of sets, coresets, borrowing and incident reports.</p>
       </div>
 
+      <ErrorBanner message={error} />
+
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <SummaryCard title="Total Incidents Recorded" value={summary.totalIncidents} desc={summary.totalIncidentsChange} icon={<FileWarning size={20} className="text-amber-500" />} />
-        <SummaryCard title="Broken Items" value={summary.brokenItems} desc={summary.brokenItemsDesc} icon={<PackageMinus size={20} className="text-red-500" />} />
-        <SummaryCard title="Defective Items" value={summary.defectiveItems} desc={summary.defectiveItemsDesc} icon={<AlertCircle size={20} className="text-amber-500" />} />
-        <SummaryCard title="Items Surrendered" value={summary.surrenderedItems} desc={summary.surrenderedItemsDesc} icon={<ArrowRightLeft size={20} className="text-blue-500" />} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <SummaryCard title="Sets Uploaded" value={String(summary.sets)} desc={`${summary.parts} parts defined across all PDFs`} icon={<Package2 size={20} className="text-blue-500" />} to="/inventory" />
+        <SummaryCard title="Coresets" value={String(summary.coresets)} desc="Physical kits in your inventory" icon={<Boxes size={20} className="text-indigo-500" />} to="/inventory" />
+        <SummaryCard title="Borrowed" value={String(summary.borrowed)} desc="Currently on loan" icon={<ArrowUpRight size={20} className="text-amber-500" />} to="/borrowing" />
+        <SummaryCard title="Returned" value={String(summary.returned)} desc="Completed loans" icon={<PackageCheck size={20} className="text-green-600" />} to="/returns" />
+        <SummaryCard title="Open Incidents" value={String(summary.openIncidents)} desc={summary.totalIncidentsChange} icon={<TriangleAlert size={20} className="text-red-500" />} to="/incidents" />
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -78,7 +90,7 @@ export default function Dashboard() {
             <div className="flex justify-between items-center p-3 bg-muted rounded-md border">
               <div>
                 <p className="font-medium text-sm">Replacement Required</p>
-                <p className="text-xs text-muted-foreground">Approved for replacement</p>
+                <p className="text-xs text-muted-foreground">Open replacement requests</p>
               </div>
               <Badge variant="secondary" className="text-base">{queues.replacementRequired}</Badge>
             </div>
@@ -89,9 +101,7 @@ export default function Dashboard() {
               </div>
               <Badge variant="destructive" className="text-base">{queues.criticalPriority}</Badge>
             </div>
-            <Link to="/incidents" className="block w-full">
-              <Button className="w-full mt-2" variant="outline">View All Incidents & Repairs</Button>
-            </Link>
+            <Link to="/incidents" className="mt-2 inline-flex h-9 w-full items-center justify-center whitespace-nowrap rounded-md border border-border bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">View All Incidents & Repairs</Link>
           </CardContent>
         </Card>
 
@@ -102,14 +112,20 @@ export default function Dashboard() {
             <CardDescription>Incidents vs Repairs (Last 7 Days)</CardDescription>
           </CardHeader>
           <CardContent className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData}>
-                <XAxis dataKey="name" fontSize={12} tickLine={false} axisLine={false} />
-                <Tooltip cursor={{fill: 'transparent'}} />
-                <Bar dataKey="incidents" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="repairs" fill="var(--color-muted-foreground)" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {chartIsEmpty ? (
+              <div className="flex h-full items-center justify-center text-center text-sm text-muted-foreground">
+                No incidents or repairs in the last 7 days.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData}>
+                  <XAxis dataKey="name" fontSize={12} tickLine={false} axisLine={false} />
+                  <Tooltip cursor={{fill: 'transparent'}} />
+                  <Bar dataKey="incidents" name="Incidents" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="repairs" name="Repairs" fill="var(--color-muted-foreground)" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </CardContent>
         </Card>
 
@@ -117,21 +133,21 @@ export default function Dashboard() {
         <Card className="col-span-1">
           <CardHeader>
             <CardTitle>Recent Audit Activity</CardTitle>
-            <CardDescription>Latest system changes from SQLite</CardDescription>
+            <CardDescription>Latest changes made in the system</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-4">
               {recentLogs.length > 0 ? (
                 recentLogs.map((log, idx) => (
-                  <AuditItem key={log.id || idx} action={log.action} item={log.item} time={log.time?.slice(11, 16) || "Recent"} user={log.user} />
+                  <AuditItem key={log.id || idx} action={log.action} item={log.item} time={formatRecent(log.time)} user={log.user} />
                 ))
               ) : (
-                <p className="text-xs text-muted-foreground italic">Loading audit activities...</p>
+                <p className="text-xs text-muted-foreground italic">
+                  {activityLoaded ? "No activity yet. Changes you make will appear here." : "Loading..."}
+                </p>
               )}
             </div>
-            <Link to="/audit" className="block w-full">
-              <Button className="w-full mt-2" variant="outline">View Audit Logs</Button>
-            </Link>
+            <Link to="/audit" className="mt-2 inline-flex h-9 w-full items-center justify-center whitespace-nowrap rounded-md border border-border bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">View Audit Logs</Link>
           </CardContent>
         </Card>
       </div>
@@ -139,9 +155,9 @@ export default function Dashboard() {
   )
 }
 
-function SummaryCard({ title, value, desc, icon }: { title: string, value: string, desc: string, icon: React.ReactNode }) {
-  return (
-    <Card>
+function SummaryCard({ title, value, desc, icon, to }: { title: string, value: string, desc: string, icon: React.ReactNode, to?: string }) {
+  const card = (
+    <Card className={to ? "transition-shadow hover:shadow-md" : ""}>
       <CardContent className="p-6">
         <div className="flex justify-between items-start">
           <div className="space-y-2">
@@ -154,6 +170,7 @@ function SummaryCard({ title, value, desc, icon }: { title: string, value: strin
       </CardContent>
     </Card>
   )
+  return to ? <Link to={to} className="block">{card}</Link> : card
 }
 
 function AuditItem({ action, item, time, user }: { action: string, item: string, time: string, user: string }) {

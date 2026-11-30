@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS replacements (
     category TEXT NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
     reason TEXT NOT NULL,
-    status TEXT CHECK(status IN ('Pending Approval', 'Approved', 'Completed')) NOT NULL DEFAULT 'Pending Approval',
+    status TEXT CHECK(status IN ('Waiting for Replacement', 'Completed')) NOT NULL DEFAULT 'Waiting for Replacement',
     requested_by_name TEXT NOT NULL,
     approved_by_id TEXT REFERENCES users(id) ON DELETE SET NULL,
     filed_date TEXT NOT NULL,
@@ -164,7 +164,7 @@ CREATE TABLE IF NOT EXISTS replacements (
 -- 10. AUDIT LOGS (Row-level change history)
 CREATE TABLE IF NOT EXISTS audit_logs (
     id TEXT PRIMARY KEY, -- e.g., 'AUD-8835'
-    module TEXT CHECK(module IN ('Inventory', 'Loans', 'Incidents', 'Repairs', 'Replacements')) NOT NULL,
+    module TEXT CHECK(module IN ('Inventory', 'Loans', 'Incidents', 'Repairs', 'Replacements', 'Account')) NOT NULL,
     action TEXT NOT NULL,
     affected_item TEXT NOT NULL,
     property_number TEXT NOT NULL,
@@ -176,14 +176,19 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TEXT DEFAULT (datetime('now'))
 );
 
--- 11. NOTIFICATIONS
-CREATE TABLE IF NOT EXISTS notifications (
-    id TEXT PRIMARY KEY,
-    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    message TEXT NOT NULL,
-    link TEXT,
-    is_read INTEGER DEFAULT 0,
+-- 12. ID SEQUENCES (monotonic counters: generated ids are never reused, even after deletes)
+CREATE TABLE IF NOT EXISTS id_sequences (
+    name TEXT PRIMARY KEY, -- id prefix, e.g. 'PROP', 'INC', 'AUD'
+    last_value INTEGER NOT NULL DEFAULT 0
+);
+
+-- 13. STOCK HOLDS (which incident / repair / replacement has taken how many units out of service)
+-- Lets every status or quantity change release-then-hold, so stock buckets can never drift.
+CREATE TABLE IF NOT EXISTS stock_holds (
+    record_id TEXT PRIMARY KEY, -- id of the incident / repair / replacement holding the units
+    item_id TEXT NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
+    bucket TEXT CHECK(bucket IN ('repair', 'replace')) NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
     created_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -197,6 +202,10 @@ CREATE INDEX IF NOT EXISTS idx_repairs_status ON repairs(status);
 CREATE INDEX IF NOT EXISTS idx_repairs_priority ON repairs(priority);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_core_comp ON core_set_components(core_set_id);
+CREATE INDEX IF NOT EXISTS idx_holds_item ON stock_holds(item_id);
+CREATE INDEX IF NOT EXISTS idx_loans_property ON loans(property_number);
+CREATE INDEX IF NOT EXISTS idx_repairs_incident ON repairs(incident_id);
+CREATE INDEX IF NOT EXISTS idx_replacements_incident ON replacements(incident_id);
 
 -- ─── TRIGGERS ─────────────────────────────────────────────────────────────────
 
@@ -239,3 +248,52 @@ BEGIN
   END
   WHERE id = OLD.core_set_id;
 END;
+
+-- ─── UPLOADED SETS (PDF-defined kit types) ──────────────────────────────────────
+-- These tables are ADDITIONS. Existing table definitions above must never be edited:
+-- backups are checked against them, and changing one would make older backups unrestorable.
+
+CREATE TABLE IF NOT EXISTS uploaded_sets (
+    id TEXT PRIMARY KEY, -- e.g. 'SET-0001'
+    name TEXT NOT NULL,
+    brand TEXT NOT NULL DEFAULT '',
+    source_file_name TEXT NOT NULL,
+    extraction_status TEXT CHECK(extraction_status IN ('draft', 'reviewed')) NOT NULL DEFAULT 'draft',
+    notes TEXT NOT NULL DEFAULT '',
+    uploaded_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+);
+
+-- The parts list from the PDF, after the user has reviewed the extracted rows.
+CREATE TABLE IF NOT EXISTS set_parts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    set_id TEXT NOT NULL REFERENCES uploaded_sets(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Accessory',
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    included INTEGER NOT NULL DEFAULT 1 CHECK (included IN (0, 1)),
+    serial_number TEXT NOT NULL DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+-- The original PDF is kept in the database, so Backup & Restore includes it automatically.
+CREATE TABLE IF NOT EXISTS set_documents (
+    set_id TEXT PRIMARY KEY REFERENCES uploaded_sets(id) ON DELETE CASCADE,
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+    content BLOB NOT NULL,
+    uploaded_at TEXT DEFAULT (datetime('now'))
+);
+
+-- A physical coreset belongs to one uploaded set. core_sets itself is unchanged, so all
+-- existing loan / incident / stock logic keeps working with the same CS-#### identifiers.
+CREATE TABLE IF NOT EXISTS set_coresets (
+    set_id TEXT NOT NULL REFERENCES uploaded_sets(id) ON DELETE CASCADE,
+    core_set_id TEXT NOT NULL UNIQUE REFERENCES core_sets(id) ON DELETE CASCADE,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_set_parts_set ON set_parts(set_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_set_coresets_set ON set_coresets(set_id);

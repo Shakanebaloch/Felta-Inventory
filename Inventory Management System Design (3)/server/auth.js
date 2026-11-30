@@ -1,9 +1,65 @@
 // server/auth.js
-// Production JWT authentication, password hashing, and Role-Based Access Control (RBAC)
+// Single-user JWT authentication and password hashing
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'felta_ims_super_secret_jwt_key_2026_production';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// Where the auto-generated signing secret is stored (gitignored, next to the database)
+const SECRET_PATH = path.resolve(__dirname, '../database/.jwt_secret');
+const MIN_SECRET_LENGTH = 32;
 const JWT_EXPIRES_IN_SECONDS = 7 * 24 * 60 * 60; // 7 days
+
+/** Password the account ships with. The UI nags the operator until it is changed. */
+export const DEFAULT_PASSWORD = 'admin123';
+
+let cachedSecret = null;
+
+/**
+ * Resolve the JWT signing secret. Order of precedence:
+ *   1. JWT_SECRET environment variable (must be >= 32 chars)
+ *   2. database/.jwt_secret file
+ *   3. a freshly generated random secret, persisted to that file
+ * There is deliberately no hard-coded fallback.
+ */
+function getJwtSecret() {
+  if (cachedSecret) return cachedSecret;
+
+  const fromEnv = process.env.JWT_SECRET;
+  if (fromEnv) {
+    if (fromEnv.length < MIN_SECRET_LENGTH) {
+      throw new Error(`JWT_SECRET must be at least ${MIN_SECRET_LENGTH} characters long`);
+    }
+    cachedSecret = fromEnv;
+    return cachedSecret;
+  }
+
+  const readExisting = () => {
+    try {
+      const stored = fs.readFileSync(SECRET_PATH, 'utf8').trim();
+      return stored.length >= MIN_SECRET_LENGTH ? stored : null;
+    } catch {
+      return null;
+    }
+  };
+
+  cachedSecret = readExisting();
+  if (cachedSecret) return cachedSecret;
+
+  const generated = crypto.randomBytes(48).toString('hex');
+  fs.mkdirSync(path.dirname(SECRET_PATH), { recursive: true });
+  try {
+    // 'wx' fails if another process created the file first; then we use theirs.
+    fs.writeFileSync(SECRET_PATH, generated, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    cachedSecret = generated;
+  } catch {
+    cachedSecret = readExisting();
+    if (!cachedSecret) throw new Error(`Could not create or read JWT secret at ${SECRET_PATH}`);
+  }
+  return cachedSecret;
+}
 
 /** Hash a plaintext password with salt using native scrypt */
 export function hashPassword(password) {
@@ -12,27 +68,18 @@ export function hashPassword(password) {
   return `scrypt$${salt}$${derivedKey}`;
 }
 
-/** Verify a password against stored password_hash */
+/** Verify a password against a stored scrypt password_hash */
 export function comparePassword(password, storedHash) {
-  if (!password || !storedHash) return false;
+  if (typeof password !== 'string' || !password || typeof storedHash !== 'string') return false;
 
-  // 1. Support the seeded bcrypt hashes (password: 'admin123')
-  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$')) {
-    if (storedHash === '$2b$10$epOZG/D2v3m/yUf8cQYf8eM3e9uR7A4U7iUjCjKkJh2K5Yy7eWb0i') {
-      return password === 'admin123';
-    }
-  }
+  const [scheme, salt, originalKey] = storedHash.split('$');
+  if (scheme !== 'scrypt' || !salt || !originalKey) return false;
 
-  // 2. Support scrypt hashes
-  if (storedHash.startsWith('scrypt$')) {
-    const [, salt, originalKey] = storedHash.split('$');
-    if (!salt || !originalKey) return false;
-    const derivedKey = crypto.scryptSync(password, salt, 64).toString('hex');
-    return crypto.timingSafeEqual(Buffer.from(derivedKey, 'utf8'), Buffer.from(originalKey, 'utf8'));
-  }
+  const expected = Buffer.from(originalKey, 'hex');
+  if (expected.length === 0) return false;
 
-  // 3. Fallback for plaintext (in test environments)
-  return password === storedHash;
+  const derived = crypto.scryptSync(password, salt, expected.length);
+  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
 }
 
 /** Generate a signed JWT token */
@@ -43,7 +90,6 @@ export function signToken(user) {
     id: user.id,
     email: user.email,
     full_name: user.full_name,
-    role: user.role,
     iat: now,
     exp: now + JWT_EXPIRES_IN_SECONDS,
   };
@@ -51,7 +97,7 @@ export function signToken(user) {
   const b64Header = Buffer.from(JSON.stringify(header)).toString('base64url');
   const b64Payload = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto
-    .createHmac('sha256', JWT_SECRET)
+    .createHmac('sha256', getJwtSecret())
     .update(`${b64Header}.${b64Payload}`)
     .digest('base64url');
 
@@ -71,7 +117,7 @@ export function verifyToken(token) {
 
   const [b64Header, b64Payload, signature] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', JWT_SECRET)
+    .createHmac('sha256', getJwtSecret())
     .update(`${b64Header}.${b64Payload}`)
     .digest('base64url');
 
@@ -107,14 +153,6 @@ export function extractAuthUser(req) {
   }
 }
 
-/** RBAC permission matrix */
-export const ROLES = {
-  ADMIN: 'Admin',
-  CUSTODIAN: 'Custodian',
-  FACULTY: 'Faculty',
-  STAFF: 'Staff',
-};
-
 /** Middleware helper to enforce authentication */
 export function requireAuth(req, res) {
   const user = extractAuthUser(req);
@@ -126,22 +164,4 @@ export function requireAuth(req, res) {
   }
   req.user = user;
   return user;
-}
-
-/** Middleware helper to enforce role permissions */
-export function requireRoles(req, res, allowedRoles = []) {
-  const user = requireAuth(req, res);
-  if (!user) return false;
-
-  if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
-    res.statusCode = 403;
-    res.setHeader('Content-Type', 'application/json');
-    res.end(
-      JSON.stringify({
-        error: `Forbidden: User role '${user.role}' lacks permission. Required: [${allowedRoles.join(', ')}]`,
-      })
-    );
-    return false;
-  }
-  return true;
 }

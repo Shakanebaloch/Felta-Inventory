@@ -1,8 +1,15 @@
 // server/audit.js
-// Audit logger with JSON state serialization and ISO 8601 timestamps
+// Audit logger with JSON state serialization and ISO 8601 timestamps.
+//
+// logAudit THROWS if the entry cannot be written. Call it inside the same transaction as the
+// change it describes, so a change is never saved without its audit entry (or vice versa).
 import { getDb, nowIso } from './db.js';
+import { generateId } from './ids.js';
 
-const ALLOWED_MODULES = ['Inventory', 'Loans', 'Incidents', 'Repairs', 'Replacements'];
+const ALLOWED_MODULES = ['Inventory', 'Loans', 'Incidents', 'Repairs', 'Replacements', 'Account'];
+
+const toJson = (value) =>
+  value === null || value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value);
 
 export function logAudit(
   module,
@@ -13,51 +20,33 @@ export function logAudit(
   details = '',
   beforeState = null,
   afterState = null,
-  userName = 'Admin User'
+  userName = 'System'
 ) {
-  try {
-    const db = getDb();
-    const id = `AUD-${Math.floor(1000 + Math.random() * 9000)}`;
-    const safeModule = ALLOWED_MODULES.includes(module) ? module : 'Inventory';
-
-    const beforeJson =
-      beforeState === null || beforeState === undefined
-        ? null
-        : typeof beforeState === 'string'
-        ? beforeState
-        : JSON.stringify(beforeState);
-
-    const afterJson =
-      afterState === null || afterState === undefined
-        ? null
-        : typeof afterState === 'string'
-        ? afterState
-        : JSON.stringify(afterState);
-
-    const stmt = db.prepare(`
-      INSERT INTO audit_logs (
-        id, module, action, affected_item, property_number,
-        status, details, before_state, after_state, user_name, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    stmt.run(
-      id,
-      safeModule,
-      action,
-      affectedItem || '-',
-      propertyNumber || '-',
-      status,
-      details,
-      beforeJson,
-      afterJson,
-      userName,
-      nowIso()
-    );
-
-    return id;
-  } catch (err) {
-    console.error('Failed to record audit log:', err);
-    return null;
+  if (!ALLOWED_MODULES.includes(module)) {
+    throw new Error(`Unknown audit module: ${module}`);
   }
+
+  const db = getDb();
+  const id = generateId('AUD', 'audit_logs', 5);
+
+  db.prepare(`
+    INSERT INTO audit_logs (
+      id, module, action, affected_item, property_number,
+      status, details, before_state, after_state, user_name, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    module,
+    action,
+    affectedItem || '-',
+    propertyNumber || '-',
+    status,
+    details,
+    toJson(beforeState),
+    toJson(afterState),
+    userName,
+    nowIso()
+  );
+
+  return id;
 }

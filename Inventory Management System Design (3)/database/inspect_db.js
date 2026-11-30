@@ -27,8 +27,7 @@ const tables = [
   'incidents',
   'repairs',
   'replacements',
-  'audit_logs',
-  'notifications'
+  'audit_logs'
 ];
 
 for (const t of tables) {

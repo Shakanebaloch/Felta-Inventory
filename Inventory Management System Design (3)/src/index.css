@@ -1,9 +1,11 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+/* The fonts are bundled into the app (no internet needed, nothing is requested from another site) */
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
 @import 'tailwindcss';
 
 @theme {
-  --font-sans: 'Inter', sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Consolas, monospace;
 
   /* Colors mapped for Tailwind classes */
   --color-background: var(--background);
@@ -63,5 +65,34 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Tables here are wide, so paper defaults to landscape */
+@page {
+  size: landscape;
+  margin: 12mm;
+}
+
+@media print {
+  /* The app is a fixed-height, scrolling layout on screen; on paper it must flow across pages */
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  aside, header, button, nav {
+    display: none !important;
+  }
+  main {
+    overflow: visible !important;
+  }
+  tr {
+    break-inside: avoid;
+  }
+  thead {
+    display: table-header-group; /* repeat the column headings on every page */
   }
 }

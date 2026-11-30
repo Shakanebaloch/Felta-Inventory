@@ -4,8 +4,12 @@ import { Button } from "@/components/ui/Button"
 import { Badge } from "@/components/ui/Badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table"
 import { Modal } from "@/components/ui/Modal"
-import { Plus, Search, AlertTriangle, Wrench, RefreshCw, Eye, Edit, MoreVertical, CheckCircle } from "lucide-react"
+import { Plus, Download, Filter, AlertTriangle, Wrench, RefreshCw, Eye, Edit, MoreVertical, CheckCircle, Trash2 } from "lucide-react"
 import { api } from "@/lib/api"
+import { downloadCsv, errorMessage, localDate, matchesSearch } from "@/lib/utils"
+import ErrorBanner from "@/components/ui/ErrorBanner"
+import SearchInput, { filterSelectCls } from "@/components/ui/SearchInput"
+import EmptyRow from "@/components/ui/EmptyRow"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -36,6 +40,8 @@ interface RepairRecord {
   status: string
   estimatedReturn: string
   notes: string
+  /** Set when this repair was filed from an incident; the incident then owns the item and quantity. */
+  incidentId?: string | null
 }
 
 interface ReplacementRecord {
@@ -49,26 +55,10 @@ interface ReplacementRecord {
   status: string
   requestedBy: string
   notes: string
+  /** Set when this request was filed from an incident; the incident then owns the item and quantity. */
+  incidentId?: string | null
 }
 
-// ─── Data ─────────────────────────────────────────────────────────────────────
-
-const INITIAL_INCIDENTS: Incident[] = [
-  { id: "INC-2024", date: "2024-10-14", desc: "Main Processing Unit", prop: "PROP-1043", cat: "Controller Hub", qty: 2, cond: "Defective", type: "Power Failure", loc: "Room 101", status: "Repairable", notes: "Unit failed to power on after session. Suspected blown fuse.", reportedBy: "Maria Santos" },
-  { id: "INC-2023", date: "2024-10-12", desc: "Ultrasonic Distance Sensor", prop: "PROP-1044", cat: "Sensor", qty: 50, cond: "Broken", type: "Water Damage", loc: "Storage A", status: "For Replacement", notes: "Entire batch exposed to flooding during typhoon.", reportedBy: "Juan dela Cruz" },
-  { id: "INC-2022", date: "2024-09-30", desc: "V5 Smart Motor (CS-0005-03)", prop: "CS-0005-03", cat: "Motor", qty: 1, cond: "Under Repair", type: "Mechanical Failure", loc: "Room 101", status: "Under Repair", notes: "Grinding noise detected during operation. Sent to technician.", reportedBy: "Maria Santos" },
-]
-
-const INITIAL_REPAIRS: RepairRecord[] = [
-  { id: "REP-0041", date: "2024-10-14", desc: "Main Processing Unit", prop: "PROP-1043", cat: "Controller Hub", qty: 2, technician: "TechPro Services", priority: "Urgent", status: "In Progress", estimatedReturn: "2024-10-28", notes: "Suspected blown fuse. Diagnostic in progress." },
-  { id: "REP-0040", date: "2024-10-01", desc: "V5 Smart Motor", prop: "CS-0005-03", cat: "Motor", qty: 1, technician: "VEX Authorized Center", priority: "Normal", status: "Pending Pickup", estimatedReturn: "2024-11-05", notes: "Awaiting courier to pick up unit." },
-  { id: "REP-0039", date: "2024-08-15", desc: "Large Motor (LEGO)", prop: "CS-0006-02", cat: "Motor", qty: 1, technician: "TechPro Services", priority: "Low", status: "Completed", estimatedReturn: "2024-09-01", notes: "Motor replaced. Unit returned and verified." },
-]
-
-const INITIAL_REPLACEMENTS: ReplacementRecord[] = [
-  { id: "RPL-0018", date: "2024-10-12", desc: "Ultrasonic Distance Sensor", prop: "PROP-1044", cat: "Sensor", qty: 50, reason: "Water Damage — Total Loss", status: "Approved", requestedBy: "Maria Santos", notes: "Purchase order submitted. Awaiting delivery." },
-  { id: "RPL-0017", date: "2024-07-20", desc: "V5 Robot Battery", prop: "CS-0005-05", cat: "Battery", qty: 1, reason: "End of Life — Capacity < 50%", status: "Completed", requestedBy: "Juan dela Cruz", notes: "Replacement unit received and installed." },
-]
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -104,7 +94,7 @@ function RepairStatusBadge({ status }: { status: string }) {
 }
 
 function ReplacementStatusBadge({ status }: { status: string }) {
-  const v = status === "Completed" ? "success" : status === "Approved" ? "warning" : "secondary"
+  const v = status === "Completed" ? "success" : "warning"
   return <Badge variant={v as any}>{status}</Badge>
 }
 
@@ -165,23 +155,25 @@ function ViewIncidentModal({ item, onClose }: { item: Incident; onClose: () => v
 }
 
 function IncidentFormModal({
-  initial, title, onSave, onClose
-}: { initial: Incident; title: string; onSave: (i: Incident) => void; onClose: () => void }) {
+  initial, title, onSave, onClose, error
+}: { initial: Incident; title: string; onSave: (i: Incident) => void; onClose: () => void; error?: string | null }) {
   const [f, setF] = useState(initial)
   const set = (k: keyof Incident) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF(prev => ({ ...prev, [k]: e.target.value }))
   return (
     <Modal isOpen onClose={onClose} title={title} description="Fill in all incident details.">
       <div className="space-y-4">
+        <ErrorBanner message={error} />
         <div className="grid grid-cols-2 gap-4">
-          <Field label="Incident ID"><input className={inputCls + " font-mono"} value={f.id} onChange={set("id")} placeholder="INC-XXXX" /></Field>
+          <Field label="Incident ID"><input className={inputCls + " font-mono"} value={f.id} onChange={set("id")} placeholder="Auto-generated if left blank" disabled={Boolean(initial.id)} /></Field>
           <Field label="Date Reported"><input type="date" className={inputCls} value={f.date} onChange={set("date")} /></Field>
           <Field label="Equipment Description"><input className={inputCls} value={f.desc} onChange={set("desc")} placeholder="Item name" /></Field>
           <Field label="Property No."><input className={inputCls + " font-mono"} value={f.prop} onChange={set("prop")} placeholder="PROP-XXXX" /></Field>
           <Field label="Category">
             <select className={selectCls} value={f.cat} onChange={set("cat")}>
-              <option value="">Select</option>
+              <option value="">Same as the item</option>
               <option>Controller Hub</option>
+              <option>Controller</option>
               <option>Sensor</option>
               <option>Motor</option>
               <option>Battery</option>
@@ -258,30 +250,39 @@ function ViewRepairModal({ item, onClose }: { item: RepairRecord; onClose: () =>
 }
 
 function RepairFormModal({
-  initial, title, onSave, onClose
-}: { initial: RepairRecord; title: string; onSave: (r: RepairRecord) => void; onClose: () => void }) {
+  initial, title, onSave, onClose, error
+}: { initial: RepairRecord; title: string; onSave: (r: RepairRecord) => void; onClose: () => void; error?: string | null }) {
   const [f, setF] = useState(initial)
   const set = (k: keyof RepairRecord) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF(prev => ({ ...prev, [k]: e.target.value }))
+  const linked = Boolean(f.incidentId)
   return (
     <Modal isOpen onClose={onClose} title={title} description="Fill in repair request details.">
       <div className="space-y-4">
+        <ErrorBanner message={error} />
+        {linked && (
+          <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+            Linked to incident <span className="font-mono font-semibold">{f.incidentId}</span>. The item and quantity come from the incident,
+            and completing this repair resolves it.
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-4">
-          <Field label="Repair ID"><input className={inputCls + " font-mono"} value={f.id} onChange={set("id")} placeholder="REP-XXXX" /></Field>
+          <Field label="Repair ID"><input className={inputCls + " font-mono"} value={f.id} onChange={set("id")} placeholder="Auto-generated if left blank" disabled={Boolean(initial.id)} /></Field>
           <Field label="Date Filed"><input type="date" className={inputCls} value={f.date} onChange={set("date")} /></Field>
-          <Field label="Equipment Description"><input className={inputCls} value={f.desc} onChange={set("desc")} /></Field>
-          <Field label="Property No."><input className={inputCls + " font-mono"} value={f.prop} onChange={set("prop")} /></Field>
+          <Field label="Equipment Description"><input className={inputCls} value={f.desc} onChange={set("desc")} placeholder="Defaults to the item's name" /></Field>
+          <Field label="Property No."><input className={inputCls + " font-mono"} value={f.prop} onChange={set("prop")} disabled={linked} /></Field>
           <Field label="Category">
             <select className={selectCls} value={f.cat} onChange={set("cat")}>
-              <option value="">Select</option>
+              <option value="">Same as the item</option>
               <option>Controller Hub</option>
+              <option>Controller</option>
               <option>Sensor</option>
               <option>Motor</option>
               <option>Battery</option>
               <option>Accessory</option>
             </select>
           </Field>
-          <Field label="Quantity"><input type="number" className={inputCls} value={f.qty} onChange={set("qty")} /></Field>
+          <Field label="Quantity"><input type="number" min={1} className={inputCls} value={f.qty} onChange={set("qty")} disabled={linked} /></Field>
           <Field label="Technician / Shop"><input className={inputCls} value={f.technician} onChange={set("technician")} placeholder="Name of technician or service center" /></Field>
           <Field label="Priority">
             <select className={selectCls} value={f.priority} onChange={set("priority")}>
@@ -337,30 +338,39 @@ function ViewReplacementModal({ item, onClose }: { item: ReplacementRecord; onCl
 }
 
 function ReplacementFormModal({
-  initial, title, onSave, onClose
-}: { initial: ReplacementRecord; title: string; onSave: (r: ReplacementRecord) => void; onClose: () => void }) {
+  initial, title, onSave, onClose, error
+}: { initial: ReplacementRecord; title: string; onSave: (r: ReplacementRecord) => void; onClose: () => void; error?: string | null }) {
   const [f, setF] = useState(initial)
   const set = (k: keyof ReplacementRecord) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF(prev => ({ ...prev, [k]: e.target.value }))
+  const linked = Boolean(f.incidentId)
   return (
     <Modal isOpen onClose={onClose} title={title} description="Fill in replacement request details.">
       <div className="space-y-4">
+        <ErrorBanner message={error} />
+        {linked && (
+          <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+            Linked to incident <span className="font-mono font-semibold">{f.incidentId}</span>. The item and quantity come from the incident,
+            and completing this request resolves it.
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-4">
-          <Field label="Replacement ID"><input className={inputCls + " font-mono"} value={f.id} onChange={set("id")} placeholder="RPL-XXXX" /></Field>
+          <Field label="Replacement ID"><input className={inputCls + " font-mono"} value={f.id} onChange={set("id")} placeholder="Auto-generated if left blank" disabled={Boolean(initial.id)} /></Field>
           <Field label="Date Filed"><input type="date" className={inputCls} value={f.date} onChange={set("date")} /></Field>
-          <Field label="Equipment Description"><input className={inputCls} value={f.desc} onChange={set("desc")} /></Field>
-          <Field label="Property No."><input className={inputCls + " font-mono"} value={f.prop} onChange={set("prop")} /></Field>
+          <Field label="Equipment Description"><input className={inputCls} value={f.desc} onChange={set("desc")} placeholder="Defaults to the item's name" /></Field>
+          <Field label="Property No."><input className={inputCls + " font-mono"} value={f.prop} onChange={set("prop")} disabled={linked} /></Field>
           <Field label="Category">
             <select className={selectCls} value={f.cat} onChange={set("cat")}>
-              <option value="">Select</option>
+              <option value="">Same as the item</option>
               <option>Controller Hub</option>
+              <option>Controller</option>
               <option>Sensor</option>
               <option>Motor</option>
               <option>Battery</option>
               <option>Accessory</option>
             </select>
           </Field>
-          <Field label="Quantity"><input type="number" className={inputCls} value={f.qty} onChange={set("qty")} /></Field>
+          <Field label="Quantity"><input type="number" min={1} className={inputCls} value={f.qty} onChange={set("qty")} disabled={linked} /></Field>
           <Field label="Reason">
             <select className={selectCls} value={f.reason} onChange={set("reason")}>
               <option>Water Damage — Total Loss</option>
@@ -372,8 +382,7 @@ function ReplacementFormModal({
           </Field>
           <Field label="Status">
             <select className={selectCls} value={f.status} onChange={set("status")}>
-              <option>Pending Approval</option>
-              <option>Approved</option>
+              <option>Waiting for Replacement</option>
               <option>Completed</option>
             </select>
           </Field>
@@ -394,18 +403,19 @@ function ReplacementFormModal({
 // ─── Mark Resolved Modal ──────────────────────────────────────────────────────
 
 function MarkResolvedModal({
-  id, onClose, onConfirm
+  id, onClose, onConfirm, error
 }: {
-  id: string; onClose: () => void; onConfirm: (data: { date: string; notes: string }) => void
+  id: string; onClose: () => void; onConfirm: (data: { date: string; notes: string }) => void; error?: string | null
 }) {
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(localDate())
   const [notes, setNotes] = useState("")
 
   return (
     <Modal isOpen onClose={onClose} title="Mark as Resolved" description={`Close incident ${id}`}>
       <div className="space-y-4">
+        <ErrorBanner message={error} />
         <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-3 text-sm text-emerald-800">
-          This will mark the incident as resolved. Ensure the equipment has been repaired or replaced before proceeding.
+          This will mark the incident as resolved and return its units to serviceable stock. Ensure the equipment has been repaired or replaced before proceeding.
         </div>
         <Field label="Resolution Notes">
           <textarea className={inputCls + " resize-none"} rows={3} placeholder="Describe how this was resolved..." value={notes} onChange={e => setNotes(e.target.value)} />
@@ -425,20 +435,21 @@ function MarkResolvedModal({
 // ─── Empty-record factories ───────────────────────────────────────────────────
 
 const newIncident = (): Incident => ({
-  id: "", date: new Date().toISOString().slice(0, 10), desc: "", prop: "", cat: "",
+  id: "", date: localDate(), desc: "", prop: "", cat: "",
   qty: 1, cond: "Defective", type: "Physical Damage", loc: "", status: "Repairable",
   notes: "", reportedBy: ""
 })
 
-const newRepair = (): RepairRecord => ({
-  id: "", date: new Date().toISOString().slice(0, 10), desc: "", prop: "", cat: "",
-  qty: 1, technician: "", priority: "Normal", status: "Pending Pickup",
-  estimatedReturn: "", notes: ""
+const newRepair = (from?: Incident): RepairRecord => ({
+  id: "", date: localDate(), desc: from?.desc ?? "", prop: from?.prop ?? "", cat: from?.cat ?? "",
+  qty: from?.qty ?? 1, technician: "", priority: "Normal", status: "Pending Pickup",
+  estimatedReturn: "", notes: "", incidentId: from?.id ?? null
 })
 
-const newReplacement = (): ReplacementRecord => ({
-  id: "", date: new Date().toISOString().slice(0, 10), desc: "", prop: "", cat: "",
-  qty: 1, reason: "Beyond Repair", status: "Pending Approval", requestedBy: "", notes: ""
+const newReplacement = (from?: Incident): ReplacementRecord => ({
+  id: "", date: localDate(), desc: from?.desc ?? "", prop: from?.prop ?? "", cat: from?.cat ?? "",
+  qty: from?.qty ?? 1, reason: "Beyond Repair", status: "Waiting for Replacement", requestedBy: "", notes: "",
+  incidentId: from?.id ?? null
 })
 
 // ─── Main Component ───────────────────────────────────────────────────────────
@@ -449,84 +460,159 @@ type ModalState =
   | { kind: "viewIncident"; item: Incident }
   | { kind: "editIncident"; item: Incident }
   | { kind: "resolveIncident"; id: string }
-  | { kind: "addRepair" }
+  | { kind: "addRepair"; from?: Incident }
   | { kind: "viewRepair"; item: RepairRecord }
   | { kind: "editRepair"; item: RepairRecord }
-  | { kind: "addReplacement" }
+  | { kind: "addReplacement"; from?: Incident }
   | { kind: "viewReplacement"; item: ReplacementRecord }
   | { kind: "editReplacement"; item: ReplacementRecord }
 
 export default function Incidents() {
   const [activeTab, setActiveTab] = useState("incidents")
+  const [search, setSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState("")
   const [incidents, setIncidents] = useState<Incident[]>([])
   const [repairs, setRepairs] = useState<RepairRecord[]>([])
   const [replacements, setReplacements] = useState<ReplacementRecord[]>([])
   const [modal, setModal] = useState<ModalState>({ kind: "none" })
-  const close = () => setModal({ kind: "none" })
+  const [error, setError] = useState<string | null>(null)
+  const close = () => {
+    setModal({ kind: "none" })
+    setError(null)
+  }
 
   const loadData = () => {
-    api.get<Incident[]>('/incidents').then(setIncidents).catch(console.error)
-    api.get<RepairRecord[]>('/repairs').then(setRepairs).catch(console.error)
-    api.get<ReplacementRecord[]>('/replacements').then(setReplacements).catch(console.error)
+    // Incidents, repairs and replacements all affect each other (and stock), so reload them together
+    Promise.all([
+      api.get<Incident[]>('/incidents').then(setIncidents),
+      api.get<RepairRecord[]>('/repairs').then(setRepairs),
+      api.get<ReplacementRecord[]>('/replacements').then(setReplacements),
+    ]).catch((err) => setError(errorMessage(err)))
   }
 
   useEffect(() => {
     loadData()
   }, [])
 
-  const saveIncident = async (item: Incident) => {
+  // Opening a different modal starts with a clean slate (a failed save keeps the same modal, and its error)
+  useEffect(() => {
+    if (modal.kind !== "none") setError(null)
+  }, [modal])
+
+  /** Run a save/resolve; close the modal only if the server accepted it, otherwise show why it didn't. */
+  const attempt = async (action: () => Promise<unknown>) => {
     try {
-      const exists = incidents.some(x => x.id === item.id)
-      if (exists) {
-        await api.put(`/incidents/${item.id}`, item)
-      } else {
-        await api.post('/incidents', item)
-      }
+      await action()
+      close()
       loadData()
     } catch (err) {
-      console.error('Error saving incident:', err)
+      setError(errorMessage(err))
     }
-    close()
   }
 
-  const saveRepair = async (item: RepairRecord) => {
-    try {
-      const exists = repairs.some(x => x.id === item.id)
-      if (exists) {
-        await api.put(`/repairs/${item.id}`, item)
-      } else {
-        await api.post('/repairs', item)
-      }
-      loadData()
-    } catch (err) {
-      console.error('Error saving repair:', err)
+  const saveIncident = (item: Incident) => {
+    const payload = {
+      id: item.id || undefined,
+      prop: item.prop,
+      desc: item.desc,
+      cat: item.cat,
+      qty: Number(item.qty),
+      cond: item.cond,
+      type: item.type,
+      loc: item.loc,
+      status: item.status,
+      reportedBy: item.reportedBy,
+      date: item.date,
+      notes: item.notes,
     }
-    close()
+    return attempt(() => incidents.some(x => x.id === item.id) ? api.put(`/incidents/${item.id}`, payload) : api.post('/incidents', payload))
   }
 
-  const saveReplacement = async (item: ReplacementRecord) => {
-    try {
-      const exists = replacements.some(x => x.id === item.id)
-      if (exists) {
-        await api.put(`/replacements/${item.id}`, item)
-      } else {
-        await api.post('/replacements', item)
-      }
-      loadData()
-    } catch (err) {
-      console.error('Error saving replacement:', err)
+  const saveRepair = (item: RepairRecord) => {
+    const payload = {
+      id: item.id || undefined,
+      prop: item.prop,
+      desc: item.desc,
+      cat: item.cat,
+      qty: Number(item.qty),
+      technician: item.technician,
+      priority: item.priority,
+      status: item.status,
+      date: item.date,
+      estimatedReturn: item.estimatedReturn,
+      notes: item.notes,
     }
-    close()
+    return attempt(() => repairs.some(x => x.id === item.id) ? api.put(`/repairs/${item.id}`, payload) : api.post('/repairs', payload))
   }
 
-  const handleResolve = async (id: string, data: { date: string; notes: string }) => {
-    try {
-      await api.post(`/incidents/${id}/resolve`, data)
-      loadData()
-    } catch (err) {
-      console.error('Error resolving incident:', err)
+  const saveReplacement = (item: ReplacementRecord) => {
+    const payload = {
+      id: item.id || undefined,
+      prop: item.prop,
+      desc: item.desc,
+      cat: item.cat,
+      qty: Number(item.qty),
+      reason: item.reason,
+      status: item.status,
+      requestedBy: item.requestedBy,
+      date: item.date,
+      notes: item.notes,
     }
-    close()
+    return attempt(() => replacements.some(x => x.id === item.id) ? api.put(`/replacements/${item.id}`, payload) : api.post('/replacements', payload))
+  }
+
+  const deleteRecord = (kind: "incident" | "repair", id: string) => {
+    const detail = kind === "incident"
+      ? "Its stock hold is released. Any repairs/replacements filed against it will keep going for the same item and quantity. This cannot be undone."
+      : "This repair will be removed. This cannot be undone."
+    if (!window.confirm(`Delete ${kind === "incident" ? "incident" : "repair"} ${id}?\n\n${detail}`)) return
+    attempt(() =>
+      kind === "incident" ? api.delete(`/incidents/${id}`) : api.delete(`/repairs/${id}`)
+    )
+  }
+
+  const completeReplacement = (r: ReplacementRecord) => {
+    if (!window.confirm(`Complete replacement ${r.id}?\n\n${r.qty} unit(s) of ${r.desc} return to serviceable stock.`)) return
+    attempt(() => api.post(`/replacements/${r.id}/complete`, {}))
+  }
+
+  const handleResolve = (id: string, data: { date: string; notes: string }) =>
+    attempt(() => api.post(`/incidents/${id}/resolve`, data))
+
+  const switchTab = (tab: string) => {
+    setActiveTab(tab)
+    setStatusFilter("") // each tab has its own set of statuses
+  }
+  const clearFilters = () => {
+    setSearch("")
+    setStatusFilter("")
+  }
+  const filtersActive = Boolean(search || statusFilter)
+  const byStatus = <T extends { status: string }>(rows: T[]) => rows.filter(r => !statusFilter || r.status === statusFilter)
+
+  const shownIncidents = byStatus(incidents).filter(i => matchesSearch(search, i.id, i.desc, i.prop, i.cat, i.type, i.cond, i.loc, i.reportedBy, i.notes))
+  const shownRepairs = byStatus(repairs).filter(r => matchesSearch(search, r.id, r.desc, r.prop, r.cat, r.technician, r.priority, r.notes, r.incidentId))
+  const shownReplacements = byStatus(replacements).filter(r => matchesSearch(search, r.id, r.desc, r.prop, r.cat, r.reason, r.requestedBy, r.notes, r.incidentId))
+  const shownCount = activeTab === "incidents" ? shownIncidents.length : activeTab === "repair" ? shownRepairs.length : shownReplacements.length
+
+  const exportCsv = () => {
+    if (activeTab === "incidents") {
+      downloadCsv(`incidents-${localDate()}.csv`, shownIncidents.map(i => ({
+        "Incident ID": i.id, Date: i.date, Equipment: i.desc, "Property No.": i.prop, Category: i.cat, Quantity: i.qty,
+        Condition: i.cond, Type: i.type, Location: i.loc, Status: i.status, "Reported By": i.reportedBy, Notes: i.notes,
+      })))
+    } else if (activeTab === "repair") {
+      downloadCsv(`repairs-${localDate()}.csv`, shownRepairs.map(r => ({
+        "Repair ID": r.id, "Date Filed": r.date, Equipment: r.desc, "Property No.": r.prop, Category: r.cat, Quantity: r.qty,
+        "Technician / Shop": r.technician, Priority: r.priority, Status: r.status, "Est. Return": r.estimatedReturn,
+        "Linked Incident": r.incidentId ?? "", Notes: r.notes,
+      })))
+    } else {
+      downloadCsv(`replacements-${localDate()}.csv`, shownReplacements.map(r => ({
+        "Replacement ID": r.id, "Date Filed": r.date, Equipment: r.desc, "Property No.": r.prop, Category: r.cat, Quantity: r.qty,
+        Reason: r.reason, Status: r.status, "Requested By": r.requestedBy, "Linked Incident": r.incidentId ?? "", Notes: r.notes,
+      })))
+    }
   }
 
   const addLabel = activeTab === "incidents" ? "Add Incident" : activeTab === "repair" ? "Add Repair Record" : "Add Replacement"
@@ -543,8 +629,15 @@ export default function Incidents() {
           <h1 className="text-2xl font-bold tracking-tight">Incidents, Repairs & Replacements</h1>
           <p className="text-muted-foreground">Manage broken, defective, and lost equipment workflows.</p>
         </div>
-        <Button onClick={onAdd}><Plus className="mr-2 h-4 w-4" />{addLabel}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={exportCsv} disabled={shownCount === 0}>
+            <Download className="mr-2 h-4 w-4" />Export CSV
+          </Button>
+          <Button onClick={onAdd}><Plus className="mr-2 h-4 w-4" />{addLabel}</Button>
+        </div>
       </div>
+
+      {modal.kind === "none" && <ErrorBanner message={error} />}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Card>
@@ -569,7 +662,7 @@ export default function Incidents() {
 
       <div className="flex space-x-1 border-b">
         {[["incidents", "Incidents"], ["repair", "Repairs"], ["replacement", "Replacements"]].map(([v, l]) => (
-          <button key={v} onClick={() => setActiveTab(v)}
+          <button key={v} onClick={() => switchTab(v)}
             className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors ${activeTab === v ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
             {l}
           </button>
@@ -577,18 +670,17 @@ export default function Incidents() {
       </div>
 
       <Card className="p-4 flex flex-col sm:flex-row gap-4">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-          <input type="text" placeholder="Search by ID, equipment, property number..."
-            className="w-full bg-muted border-transparent rounded-md pl-9 pr-4 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring" />
-        </div>
-        <div className="flex items-center gap-2">
-          <select className="bg-muted border-transparent rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring">
-            <option>All Statuses</option>
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by ID, equipment, property number, technician, reporter..." />
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Filter by status" className={filterSelectCls} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+            <option value="">All Statuses</option>
             {activeTab === "incidents" && <><option>Repairable</option><option>For Replacement</option><option>Under Repair</option><option>Resolved</option></>}
             {activeTab === "repair" && <><option>Pending Pickup</option><option>In Progress</option><option>Completed</option></>}
-            {activeTab === "replacement" && <><option>Pending Approval</option><option>Approved</option><option>Completed</option></>}
+            {activeTab === "replacement" && <><option>Waiting for Replacement</option><option>Completed</option></>}
           </select>
+          <Button variant="outline" size="sm" onClick={clearFilters} disabled={!filtersActive} title="Clear search and filters">
+            <Filter className="mr-1.5 h-4 w-4" />Clear
+          </Button>
         </div>
       </Card>
 
@@ -610,7 +702,10 @@ export default function Incidents() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {incidents.map(inc => (
+              {shownIncidents.length === 0 && (
+                <EmptyRow colSpan={10} filtered={incidents.length > 0} empty="No incidents have been reported. Click “Add Incident” to log one." />
+              )}
+              {shownIncidents.map(inc => (
                 <TableRow key={inc.id}>
                   <TableCell className="font-mono text-xs font-medium text-blue-600">{inc.id}</TableCell>
                   <TableCell className="text-muted-foreground">{inc.date}</TableCell>
@@ -629,10 +724,16 @@ export default function Incidents() {
                       <Button variant="ghost" size="icon" title="Edit" onClick={() => setModal({ kind: "editIncident", item: inc })}>
                         <Edit className="h-4 w-4 text-muted-foreground" />
                       </Button>
-                      <ThreeDots items={[
-                        { label: "Mark Resolved", icon: <CheckCircle className="h-4 w-4" />, onClick: () => setModal({ kind: "resolveIncident", id: inc.id }), className: "text-emerald-700" },
-                        { label: "Log Repair", icon: <Wrench className="h-4 w-4" />, onClick: () => setModal({ kind: "addRepair" }), className: "text-blue-700" },
-                      ]} />
+                      <Button variant="ghost" size="icon" title="Delete" onClick={() => deleteRecord("incident", inc.id)}>
+                        <Trash2 className="h-4 w-4 text-red-600" />
+                      </Button>
+                      {inc.status !== "Resolved" && (
+                        <ThreeDots items={[
+                          { label: "Mark Resolved", icon: <CheckCircle className="h-4 w-4" />, onClick: () => setModal({ kind: "resolveIncident", id: inc.id }), className: "text-emerald-700" },
+                          { label: "Log Repair", icon: <Wrench className="h-4 w-4" />, onClick: () => setModal({ kind: "addRepair", from: inc }), className: "text-blue-700" },
+                          { label: "Request Replacement", icon: <RefreshCw className="h-4 w-4" />, onClick: () => setModal({ kind: "addReplacement", from: inc }), className: "text-red-700" },
+                        ]} />
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -657,7 +758,10 @@ export default function Incidents() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {repairs.map(r => (
+              {shownRepairs.length === 0 && (
+                <EmptyRow colSpan={9} filtered={repairs.length > 0} empty="No repairs yet. Use “Add Repair Record”, or “Log Repair” on an incident." />
+              )}
+              {shownRepairs.map(r => (
                 <TableRow key={r.id}>
                   <TableCell className="font-mono text-xs font-medium text-blue-600">{r.id}</TableCell>
                   <TableCell className="text-muted-foreground">{r.date}</TableCell>
@@ -676,6 +780,9 @@ export default function Incidents() {
                       </Button>
                       <Button variant="ghost" size="icon" title="Edit" onClick={() => setModal({ kind: "editRepair", item: r })}>
                         <Edit className="h-4 w-4 text-muted-foreground" />
+                      </Button>
+                      <Button variant="ghost" size="icon" title="Delete" onClick={() => deleteRecord("repair", r.id)}>
+                        <Trash2 className="h-4 w-4 text-red-600" />
                       </Button>
                     </div>
                   </TableCell>
@@ -701,7 +808,10 @@ export default function Incidents() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {replacements.map(r => (
+              {shownReplacements.length === 0 && (
+                <EmptyRow colSpan={9} filtered={replacements.length > 0} empty="No replacement requests yet. Use “Add Replacement”, or “Request Replacement” on an incident." />
+              )}
+              {shownReplacements.map(r => (
                 <TableRow key={r.id}>
                   <TableCell className="font-mono text-xs font-medium text-blue-600">{r.id}</TableCell>
                   <TableCell className="text-muted-foreground">{r.date}</TableCell>
@@ -719,6 +829,11 @@ export default function Incidents() {
                       <Button variant="ghost" size="icon" title="Edit" onClick={() => setModal({ kind: "editReplacement", item: r })}>
                         <Edit className="h-4 w-4 text-muted-foreground" />
                       </Button>
+                      {r.status !== "Completed" && (
+                        <Button variant="ghost" size="icon" title="Complete Replacement" onClick={() => completeReplacement(r)}>
+                          <CheckCircle className="h-4 w-4 text-emerald-600" />
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -729,16 +844,16 @@ export default function Incidents() {
       </Card>
 
       {/* Modals */}
-      {modal.kind === "addIncident" && <IncidentFormModal initial={newIncident()} title="Add Incident" onSave={saveIncident} onClose={close} />}
+      {modal.kind === "addIncident" && <IncidentFormModal initial={newIncident()} title="Add Incident" onSave={saveIncident} onClose={close} error={error} />}
       {modal.kind === "viewIncident" && <ViewIncidentModal item={modal.item} onClose={close} />}
-      {modal.kind === "editIncident" && <IncidentFormModal initial={modal.item} title="Edit Incident" onSave={saveIncident} onClose={close} />}
-      {modal.kind === "resolveIncident" && <MarkResolvedModal id={modal.id} onClose={close} onConfirm={(data) => handleResolve(modal.id, data)} />}
-      {modal.kind === "addRepair" && <RepairFormModal initial={newRepair()} title="Add Repair Record" onSave={saveRepair} onClose={close} />}
+      {modal.kind === "editIncident" && <IncidentFormModal initial={modal.item} title="Edit Incident" onSave={saveIncident} onClose={close} error={error} />}
+      {modal.kind === "resolveIncident" && <MarkResolvedModal id={modal.id} onClose={close} onConfirm={(data) => handleResolve(modal.id, data)} error={error} />}
+      {modal.kind === "addRepair" && <RepairFormModal initial={newRepair(modal.from)} title={modal.from ? `Log Repair for ${modal.from.id}` : "Add Repair Record"} onSave={saveRepair} onClose={close} error={error} />}
       {modal.kind === "viewRepair" && <ViewRepairModal item={modal.item} onClose={close} />}
-      {modal.kind === "editRepair" && <RepairFormModal initial={modal.item} title="Edit Repair Record" onSave={saveRepair} onClose={close} />}
-      {modal.kind === "addReplacement" && <ReplacementFormModal initial={newReplacement()} title="Add Replacement Request" onSave={saveReplacement} onClose={close} />}
+      {modal.kind === "editRepair" && <RepairFormModal initial={modal.item} title="Edit Repair Record" onSave={saveRepair} onClose={close} error={error} />}
+      {modal.kind === "addReplacement" && <ReplacementFormModal initial={newReplacement(modal.from)} title={modal.from ? `Request Replacement for ${modal.from.id}` : "Add Replacement Request"} onSave={saveReplacement} onClose={close} error={error} />}
       {modal.kind === "viewReplacement" && <ViewReplacementModal item={modal.item} onClose={close} />}
-      {modal.kind === "editReplacement" && <ReplacementFormModal initial={modal.item} title="Edit Replacement Request" onSave={saveReplacement} onClose={close} />}
+      {modal.kind === "editReplacement" && <ReplacementFormModal initial={modal.item} title="Edit Replacement Request" onSave={saveReplacement} onClose={close} error={error} />}
     </div>
   )
 }

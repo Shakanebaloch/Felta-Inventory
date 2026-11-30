@@ -8,21 +8,9 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
-export const registerSchema = z.object({
-  full_name: z.string().min(2, 'Full name must have at least 2 characters'),
-  email: z.string().email('Valid email is required'),
-  password: z.string().min(6, 'Password must be at least 6 characters long'),
-  role: z.enum(['Admin', 'Custodian', 'Faculty', 'Staff']).optional().default('Staff'),
-  contact_number: z.string().optional().default(''),
-});
-
-export const userUpdateSchema = z.object({
-  full_name: z.string().min(2).optional(),
-  email: z.string().email().optional(),
-  password: z.string().min(6).optional(),
-  role: z.enum(['Admin', 'Custodian', 'Faculty', 'Staff']).optional(),
-  contact_number: z.string().optional(),
-  is_active: z.number().int().optional(),
+export const changePasswordSchema = z.object({
+  current_password: z.string().min(1, 'Current password is required'),
+  new_password: z.string().min(6, 'New password must be at least 6 characters long'),
 });
 
 // ─── INVENTORY ITEMS ──────────────────────────────────────────────────────────
@@ -152,6 +140,7 @@ export const loanFollowUpSchema = z.object({
 
 // ─── INCIDENTS ────────────────────────────────────────────────────────────────
 export const incidentConditionEnum = ['Broken', 'Defective', 'Under Repair', 'Lost'];
+// Must match the CHECK constraint on incidents.incident_type in database/schema.sql
 export const incidentTypeEnum = [
   'Physical Damage',
   'Water Damage',
@@ -204,7 +193,7 @@ export const repairSchema = z.object({
 });
 
 // ─── REPLACEMENTS ─────────────────────────────────────────────────────────────
-export const replacementStatusEnum = ['Pending Approval', 'Approved', 'Completed'];
+export const replacementStatusEnum = ['Waiting for Replacement', 'Completed'];
 
 export const replacementSchema = z.object({
   id: z.string().optional(),
@@ -214,17 +203,9 @@ export const replacementSchema = z.object({
   category: z.string().min(1, 'Category is required'),
   quantity: z.number().int().positive().optional().default(1),
   reason: z.string().min(1, 'Reason is required'),
-  status: z.enum(replacementStatusEnum).optional().default('Pending Approval'),
+  status: z.enum(replacementStatusEnum).optional().default('Waiting for Replacement'),
   requested_by_name: z.string().min(1, 'Requested by is required'),
   approved_by_id: z.string().nullable().optional(),
   filed_date: z.string().optional(),
   notes: z.string().optional().default(''),
-});
-
-// ─── NOTIFICATIONS ────────────────────────────────────────────────────────────
-export const notificationSchema = z.object({
-  user_id: z.string().nullable().optional(),
-  title: z.string().min(1, 'Notification title is required'),
-  message: z.string().min(1, 'Notification message is required'),
-  link: z.string().optional().default(''),
 });

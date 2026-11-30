@@ -1,76 +1,49 @@
 // server/index.js
-// Standalone production HTTP server for Felta Inventory Management System
-import http from 'node:http';
+// Entry point for the standalone Felta Inventory server:   node server/index.js
+//
+// This file only (1) checks that Node.js is new enough, (2) reads the optional settings file (.env), and
+// then (3) starts the real server (main.js). It has to be separate because main.js needs the built-in SQLite
+// module, and on an older Node.js that import would crash with a confusing message before any check could run.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleApiRequest } from './app.js';
-import { getDb } from './db.js';
+import { parseEnv } from 'node:util';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const DIST_PATH = path.resolve(__dirname, '../dist');
-const PORT = parseInt(process.env.PORT || '3001', 10);
-const HOST = process.env.HOST || '0.0.0.0';
+const MIN_NODE = { major: 22, minor: 13 };
 
-const MIME_TYPES = {
-  '.html': 'text/html',
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-};
+const [major, minor] = process.versions.node.split('.').map(Number);
+if (major < MIN_NODE.major || (major === MIN_NODE.major && minor < MIN_NODE.minor)) {
+  console.error('');
+  console.error(`❌ Felta Inventory needs Node.js ${MIN_NODE.major}.${MIN_NODE.minor} or newer, but this computer has ${process.versions.node}.`);
+  console.error('   Download the current "LTS" version from https://nodejs.org, install it, then start Felta again.');
+  console.error('');
+  process.exit(1);
+}
 
-// Initialize DB on server start
-const db = getDb();
-console.log('✅ SQLite Database connected with WAL mode and Foreign Keys enforced.');
-
-const server = http.createServer(async (req, res) => {
-  const url = req.url || '/';
-
-  // 1. Route API requests
-  if (url === '/api' || url.startsWith('/api/') || url.startsWith('/api?')) {
-    return handleApiRequest(req, res);
+// Optional settings file: a ".env" file in the Felta folder (see ".env.example"). Anything already set in the
+// real environment wins over the file, so a one-off `set PORT=3002` still works.
+const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.env');
+if (fs.existsSync(envFile)) {
+  try {
+    // Some Windows editors put an invisible marker (a "BOM") at the start of a text file, which would make the
+    // first setting unreadable, so it is removed before parsing.
+    const settings = parseEnv(fs.readFileSync(envFile, 'utf8').replace(/^\uFEFF/, ''));
+    for (const [name, value] of Object.entries(settings)) {
+      if (process.env[name] === undefined) process.env[name] = value;
+    }
+    console.log(`⚙️  Settings read from ${envFile}`);
+  } catch (err) {
+    console.warn(`⚠️  Could not read the settings file (${envFile}): ${err.message}`);
+    console.warn('   Felta will start with its standard settings instead.');
   }
+}
 
-  // 2. Serve static frontend build if dist/ exists
-  if (fs.existsSync(DIST_PATH)) {
-    const parsedUrl = new URL(url, `http://${req.headers.host || 'localhost'}`);
-    let filePath = path.join(DIST_PATH, parsedUrl.pathname);
-
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(filePath, 'index.html');
-    }
-
-    if (!fs.existsSync(filePath)) {
-      // Fallback for SPA routing
-      filePath = path.join(DIST_PATH, 'index.html');
-    }
-
-    if (fs.existsSync(filePath)) {
-      const ext = path.extname(filePath).toLowerCase();
-      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-      res.statusCode = 200;
-      res.setHeader('Content-Type', contentType);
-      fs.createReadStream(filePath).pipe(res);
-      return;
-    }
-  }
-
-  // Fallback 404
-  res.statusCode = 404;
-  res.setHeader('Content-Type', 'text/plain');
-  res.end('Not Found');
-});
-
-server.listen(PORT, HOST, () => {
-  console.log(`🚀 Felta Inventory Backend Server running at http://${HOST}:${PORT}`);
-  console.log(`📡 API Endpoints available at http://${HOST}:${PORT}/api/`);
-});
-
-export default server;
+try {
+  await import('./main.js');
+} catch (err) {
+  console.error('');
+  console.error('❌ Felta Inventory could not start:');
+  console.error(err && err.stack ? err.stack : err);
+  console.error('');
+  process.exit(1);
+}

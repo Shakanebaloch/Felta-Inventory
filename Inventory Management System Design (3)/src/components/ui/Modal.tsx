@@ -29,7 +29,7 @@ export function Modal({ isOpen, onClose, title, description, children, className
             <X size={20} />
           </button>
         </div>
-        <div className="p-6 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto p-6">
           {children}
         </div>
       </div>
