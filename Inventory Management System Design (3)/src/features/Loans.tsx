@@ -147,7 +147,7 @@ function ProcessReturnModal({ loan, onClose, onConfirm, error }: { loan: Loan; o
         <div className="bg-muted/60 rounded-lg px-4 py-3">
           <div className="text-xs text-muted-foreground">Item</div>
           <div className="font-medium">{loan.item}</div>
-          <div className="text-xs text-muted-foreground font-mono mt-0.5">{loan.prop} · Borrower: {loan.borrower}</div>
+            <div className="text-xs text-muted-foreground font-mono mt-0.5">{loan.prop} · Borrower: {loan.borrower} · Borrowed: {loan.date || "—"}</div>
         </div>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Return Date"><input type="date" className={inputCls} value={date} onChange={e => setDate(e.target.value)} /></Field>
@@ -337,6 +337,10 @@ export default function Loans() {
   }
 
   const saveLoan = (loan: Loan) => {
+    if (!loan.date) return setError("Date Borrowed is required.")
+    if (loan.date > localDate()) return setError("Date Borrowed cannot be a future date.")
+    if (loan.due && loan.due < loan.date) return setError("Due Date cannot be earlier than Date Borrowed.")
+
     // Send only the short field names the form owns; the server prefers the
     // server-side canonical names in edits, so sending those too would shadow the edit.
     const payload = {

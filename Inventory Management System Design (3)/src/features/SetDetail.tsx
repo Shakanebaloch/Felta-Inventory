@@ -9,6 +9,7 @@ import SetPdfModal from "@/components/SetPdfModal"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table"
 import { Badge } from "@/components/ui/Badge"
 import { api, type SetDetail as SetDetailData } from "@/lib/api"
+import { localDate } from "@/lib/utils"
 
 type ModalKind = "add" | "view" | "edit" | "borrow" | "incident" | "delete" | null
 
@@ -120,6 +121,7 @@ export default function SetDetailPage() {
   const [borrower, setBorrower] = React.useState("")
   const [contact, setContact] = React.useState("")
   const [purpose, setPurpose] = React.useState("")
+  const [borrowDate, setBorrowDate] = React.useState(localDate())
   const [dueDate, setDueDate] = React.useState("")
   const [condition, setCondition] = React.useState("Defective")
   const [incidentType, setIncidentType] = React.useState("Physical Damage")
@@ -152,7 +154,7 @@ export default function SetDetailPage() {
       setNotes(coreset.notes || "")
     }
     if (kind === "borrow") {
-      setBorrower(""); setContact(""); setPurpose(""); setDueDate("")
+      setBorrower(""); setContact(""); setPurpose(""); setBorrowDate(localDate()); setDueDate("")
     }
     if (kind === "incident") {
       setCondition("Defective"); setIncidentType("Physical Damage"); setReportedBy(""); setNotes("")
@@ -162,6 +164,11 @@ export default function SetDetailPage() {
 
   const submit = async () => {
     if (!modal) return
+    if (modal === "borrow") {
+      if (!borrowDate) { setError("Date borrowed is required."); return }
+      if (borrowDate > localDate()) { setError("Date borrowed cannot be a future date."); return }
+      if (dueDate && dueDate < borrowDate) { setError("Due date cannot be earlier than Date borrowed."); return }
+    }
     setBusy(true)
     setError(null)
     try {
@@ -186,6 +193,7 @@ export default function SetDetailPage() {
           borrower_contact: contact.trim(),
           quantity: 1,
           purpose: purpose.trim(),
+          borrow_date: borrowDate,
           due_date: dueDate || undefined,
         })
       } else if (modal === "incident" && selected) {
@@ -254,7 +262,7 @@ export default function SetDetailPage() {
         </div>
       </div>
 
-      <ErrorBanner message={error} />
+      {modal !== "borrow" && <ErrorBanner message={error} />}
 
       <Card className="p-4">
         <div className="mb-4 flex items-center justify-between">
@@ -458,11 +466,13 @@ export default function SetDetailPage() {
       {/* Borrow */}
       <Modal isOpen={modal === "borrow"} onClose={() => setModal(null)} title="Borrow Coreset" description={selected?.desc}>
         <div className="space-y-3">
+          <ErrorBanner message={error} />
           <div className="grid gap-3 sm:grid-cols-2">
             <div><label className={labelCls}>Borrower name</label><input className={fieldCls} value={borrower} onChange={(e) => setBorrower(e.target.value)} /></div>
             <div><label className={labelCls}>Contact number</label><input className={fieldCls} value={contact} onChange={(e) => setContact(e.target.value)} /></div>
           </div>
           <div><label className={labelCls}>Purpose</label><input className={fieldCls} value={purpose} onChange={(e) => setPurpose(e.target.value)} /></div>
+          <div><label className={labelCls}>Date borrowed</label><input type="date" className={fieldCls} value={borrowDate} onChange={(e) => setBorrowDate(e.target.value)} /></div>
           <div><label className={labelCls}>Due date</label><input type="date" className={fieldCls} value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></div>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setModal(null)}>Cancel</Button>

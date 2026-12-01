@@ -1058,6 +1058,7 @@ export async function handleApiRequest(req, res) {
           rawBody.due_date || rawBody.due || daysFromToday(7),
           'Due date'
         );
+        if (borrowDate > today()) throw new HttpError(400, 'Borrow date cannot be in the future.');
         if (dueDate < borrowDate) throw new HttpError(400, 'Due date cannot be before the borrow date.');
 
         const d = validate(loanSchema, {
@@ -1221,6 +1222,7 @@ export async function handleApiRequest(req, res) {
         } else {
           requireIsoDate(next.borrow_date, 'Borrow date');
           requireIsoDate(next.due_date, 'Due date');
+          if (next.borrow_date > today()) throw new HttpError(400, 'Borrow date cannot be in the future.');
           if (next.due_date < next.borrow_date) throw new HttpError(400, 'Due date cannot be before the borrow date.');
         }
 
