@@ -3,8 +3,10 @@
 // the session token, exactly like the backup routes.
 //
 //   POST   /sets                    upload the PDF that defines a set (raw file body)
+//   POST   /sets                    or, with a JSON body, create a set by hand (no PDF)
 //   GET    /sets                    list uploaded sets with coreset / part counts
 //   GET    /sets/:id                set details, reviewed parts and its coresets
+//   PUT    /sets/:id                rename a set
 //   GET    /sets/:id/document       download the original PDF
 //   PUT    /sets/:id/parts          save the reviewed, extracted parts list
 //   POST   /sets/:id/coresets       create a physical coreset from that parts list
@@ -111,6 +113,30 @@ function safeFileName(value) {
 
 function deriveName(fileName) {
   return safeFileName(fileName).replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled set';
+}
+
+/** The set name a user typed: trimmed, bounded and not already taken. */
+function assertSetName(db, value, excludeId = '') {
+  const name = String(value || '').trim().slice(0, 120);
+  if (!name) throw new HttpError(400, 'A set name is required.');
+  const clash = db.prepare('SELECT id FROM uploaded_sets WHERE lower(name) = lower(?) AND id != ?').get(name, excludeId || '');
+  if (clash) throw new HttpError(409, `A set named "${name}" already exists.`);
+  return name;
+}
+
+/**
+ * Insert the uploaded_sets row. The PDF upload and the manual "Add Set" flow both come
+ * through here so the two kinds of set stay structurally identical.
+ */
+function insertSet(db, { name, brand, sourceFileName, status, userName }) {
+  const id = generateId('SET', 'uploaded_sets');
+  const now = nowIso();
+  db.prepare(`
+    INSERT INTO uploaded_sets
+      (id, name, brand, source_file_name, extraction_status, notes, uploaded_by_name, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)
+  `).run(id, name, brand, sourceFileName, status, userName || '', now, now);
+  return { id, now };
 }
 
 function mapSet(row) {
@@ -292,6 +318,29 @@ export async function handleSetRequest({ req, res, pathname, method, query, user
   if (pathname !== '/sets' && !pathname.startsWith('/sets/')) return false;
   const db = getDb();
 
+  // POST /api/sets with a JSON body — create a set by hand, for kits without a PDF.
+  // The parts list follows through PUT /sets/:id/parts, exactly like the PDF flow.
+  if (pathname === '/sets' && method === 'POST'
+      && String(req.headers['content-type'] || '').toLowerCase().includes('application/json')) {
+    const body = await readJson(req);
+    const name = assertSetName(db, body.name);
+    const brand = String(body.brand || '').trim().slice(0, 120) || name;
+
+    const set = transaction(() => {
+      const { id } = insertSet(db, { name, brand, sourceFileName: '', status: 'draft', userName });
+      logAudit('Inventory', 'Created set', name, id, 'Success',
+        `Set ${id} was created by hand.`, null, null, userName);
+      const row = db.prepare(`
+        SELECT s.*,
+          (SELECT COUNT(*) FROM set_parts p WHERE p.set_id = s.id) AS part_count,
+          (SELECT COUNT(*) FROM set_coresets c WHERE c.set_id = s.id) AS coreset_count
+        FROM uploaded_sets s WHERE s.id = ?
+      `).get(id);
+      return mapSet(row);
+    });
+    return sendJson(res, 201, { success: true, set });
+  }
+
   // POST /api/sets — upload the PDF that defines a set.
   if (pathname === '/sets' && method === 'POST') {
     const fileName = safeFileName(
@@ -302,13 +351,7 @@ export async function handleSetRequest({ req, res, pathname, method, query, user
     const brand = String(query.brand || '').trim().slice(0, 120) || name;
 
     const set = transaction(() => {
-      const id = generateId('SET', 'uploaded_sets');
-      const now = nowIso();
-      db.prepare(`
-        INSERT INTO uploaded_sets
-          (id, name, brand, source_file_name, extraction_status, notes, uploaded_by_name, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'draft', '', ?, ?, ?)
-      `).run(id, name, brand, fileName, userName || '', now, now);
+      const { id, now } = insertSet(db, { name, brand, sourceFileName: fileName, status: 'draft', userName });
       db.prepare(`
         INSERT INTO set_documents (set_id, file_name, mime_type, content, uploaded_at)
         VALUES (?, ?, 'application/pdf', ?, ?)
@@ -376,6 +419,19 @@ export async function handleSetRequest({ req, res, pathname, method, query, user
              (SELECT COUNT(*) FROM set_coresets WHERE set_id = ?) AS coreset_count
     `).get(setId, setId);
     return sendJson(res, 200, { set: { ...mapSet(setRow), ...counts }, parts, coresets });
+  }
+
+  // PUT /api/sets/:id — rename a set whose name came from the wrong PDF.
+  if (!action && method === 'PUT') {
+    const body = await readJson(req);
+    const name = assertSetName(db, body.name, setId);
+    transaction(() => {
+      db.prepare('UPDATE uploaded_sets SET name = ?, updated_at = ? WHERE id = ?').run(name, nowIso(), setId);
+      logAudit('Inventory', 'Renamed set', name, setId, 'Success',
+        `Set ${setId} was renamed to "${name}".`, { name: setRow.name }, { name }, userName);
+    });
+    const updated = db.prepare('SELECT * FROM uploaded_sets WHERE id = ?').get(setId);
+    return sendJson(res, 200, { success: true, set: mapSet(updated) });
   }
 
   // PUT /api/sets/:id/parts — save the reviewed extraction result.

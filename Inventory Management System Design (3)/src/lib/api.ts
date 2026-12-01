@@ -203,6 +203,19 @@ export const api = {
 
   listSets: () => fetchApi<UploadedSet[]>('/sets'),
 
+  /** Create a set by hand, for kits that have no PDF to upload. */
+  createSet: (payload: { name: string; brand?: string }) =>
+    fetchApi<{ success: boolean; set: UploadedSet }>('/sets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  renameSet: (id: string, name: string) =>
+    fetchApi<{ success: boolean; set: UploadedSet }>(`/sets/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
+    }),
+
   getSet: (id: string) => fetchApi<SetDetail>(`/sets/${encodeURIComponent(id)}`),
 
   saveSetParts: (id: string, parts: ExtractedPart[]) =>

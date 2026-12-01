@@ -240,12 +240,16 @@ export default function SetDetailPage() {
             <ArrowLeft className="mr-1 h-4 w-4" />All sets
           </Button>
           <h1 className="text-2xl font-bold tracking-tight">{set.name}</h1>
-          <p className="text-muted-foreground">{set.brand} · {set.sourceFileName}</p>
+          <p className="text-muted-foreground">
+            {set.brand}{set.sourceFileName ? ` · ${set.sourceFileName}` : ""}
+          </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setViewingPdf(true)}>
-            <Eye className="mr-2 h-4 w-4" />View PDF
-          </Button>
+          {set.sourceFileName && (
+            <Button variant="outline" onClick={() => setViewingPdf(true)}>
+              <Eye className="mr-2 h-4 w-4" />View PDF
+            </Button>
+          )}
           <Button onClick={() => openModal("add")}><Plus className="mr-2 h-4 w-4" />Add Coreset</Button>
         </div>
       </div>

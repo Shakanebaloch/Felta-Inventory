@@ -150,6 +150,63 @@ test('a saved parts list can be edited again and excluded rows are preserved', a
   await api(port, 'DELETE', `/sets/${id}`, undefined, token);
 });
 
+test('a set can be created by hand without a PDF and then renamed', async () => {
+  const created = await api(port, 'POST', '/sets', { name: '  Motor Truck Kit  ', brand: 'Felta' }, token);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.set.name, 'Motor Truck Kit');
+  assert.equal(created.body.set.brand, 'Felta');
+  assert.equal(created.body.set.sourceFileName, '');
+  assert.equal(created.body.set.extractionStatus, 'draft');
+
+  const saved = await api(port, 'PUT', `/sets/${created.body.set.id}/parts`, {
+    parts: [{ name: 'Drive motor', category: 'Motor', quantity: 2, sortOrder: 0, included: true, serialNumber: '' }],
+  }, token);
+  assert.equal(saved.status, 200);
+
+  const detail = await api(port, 'GET', `/sets/${created.body.set.id}`, undefined, token);
+  assert.equal(detail.body.parts.length, 1);
+  assert.equal(detail.body.parts[0].quantity, 2);
+  assert.equal(detail.body.set.extractionStatus, 'reviewed');
+
+  const list = await api(port, 'GET', '/sets', undefined, token);
+  const entry = list.body.find((s) => s.id === created.body.set.id);
+  assert.equal(entry.name, 'Motor Truck Kit');
+  assert.equal(entry.partCount, 1);
+
+  const renamed = await api(port, 'PUT', `/sets/${created.body.set.id}`, { name: ' Motor Truck Kit v2 ' }, token);
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.set.name, 'Motor Truck Kit v2');
+
+  const blank = await api(port, 'PUT', `/sets/${created.body.set.id}`, { name: '   ' }, token);
+  assert.equal(blank.status, 400);
+
+  const audit = await api(port, 'GET', `/audit-logs?search=${encodeURIComponent(created.body.set.id)}`, undefined, token);
+  assert.ok(audit.body.some((entry) => entry.action === 'Created set'));
+  assert.ok(audit.body.some((entry) => entry.action === 'Renamed set'));
+
+  await api(port, 'DELETE', `/sets/${created.body.set.id}`, undefined, token);
+});
+
+test('duplicate set names are rejected when creating or renaming', async () => {
+  const first = await api(port, 'POST', '/sets', { name: 'Duplicate Kit' }, token);
+  assert.equal(first.status, 201);
+
+  const second = await api(port, 'POST', '/sets', { name: ' duplicate kit ' }, token);
+  assert.equal(second.status, 409);
+
+  const other = await api(port, 'POST', '/sets', { name: 'Other Kit' }, token);
+  assert.equal(other.status, 201);
+
+  const clash = await api(port, 'PUT', `/sets/${first.body.set.id}`, { name: 'Other Kit' }, token);
+  assert.equal(clash.status, 409);
+
+  const keepOwn = await api(port, 'PUT', `/sets/${first.body.set.id}`, { name: 'DUPLICATE KIT' }, token);
+  assert.equal(keepOwn.status, 200);
+
+  await api(port, 'DELETE', `/sets/${first.body.set.id}`, undefined, token);
+  await api(port, 'DELETE', `/sets/${other.body.set.id}`, undefined, token);
+});
+
 test('a non-PDF upload is rejected', async () => {
   const res = await fetch(`http://127.0.0.1:${port}/api/sets?name=notes.txt`, {
     method: 'POST',

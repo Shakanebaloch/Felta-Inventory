@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button"
 import { Card } from "@/components/ui/Card"
 import { Modal } from "@/components/ui/Modal"
 import ErrorBanner from "@/components/ui/ErrorBanner"
+import AddSetModal from "@/components/AddSetModal"
 import SetPdfModal from "@/components/SetPdfModal"
 import EditSetPartsModal from "@/components/EditSetPartsModal"
 import SetPartsEditor from "@/components/SetPartsEditor"
@@ -25,6 +26,7 @@ export default function Inventory() {
   const [confirmDelete, setConfirmDelete] = React.useState<UploadedSet | null>(null)
   const [viewingSet, setViewingSet] = React.useState<UploadedSet | null>(null)
   const [editingSet, setEditingSet] = React.useState<UploadedSet | null>(null)
+  const [addingSet, setAddingSet] = React.useState(false)
 
   // Upload / extraction dialog state
   const [file, setFile] = React.useState<File | null>(null)
@@ -123,9 +125,14 @@ export default function Inventory() {
           <h1 className="text-2xl font-bold tracking-tight">Inventory</h1>
           <p className="text-muted-foreground">Upload a complete-set PDF, then add the coresets in your kit.</p>
         </div>
-        <Button onClick={() => fileInput.current?.click()}>
-          <Plus className="mr-2 h-4 w-4" />Add Set
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={() => { setError(null); setAddingSet(true) }}>
+            <Plus className="mr-2 h-4 w-4" />Add Set Manually
+          </Button>
+          <Button onClick={() => fileInput.current?.click()}>
+            <Plus className="mr-2 h-4 w-4" />Upload Set File
+          </Button>
+        </div>
         <input
           ref={fileInput}
           type="file"
@@ -147,7 +154,8 @@ export default function Inventory() {
           <Package2 className="mx-auto h-12 w-12 text-muted-foreground/50" />
           <h2 className="mt-4 text-lg font-semibold">No sets yet</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Click <strong>Add Set</strong> and choose the PDF parts list for a kit such as SpikePrime or EV3.
+            Click <strong>Add Set</strong> and choose the PDF parts list for a kit such as SpikePrime or EV3,
+            or use <strong>Upload Set File</strong> when there is no PDF.
           </p>
         </Card>
       ) : (
@@ -171,17 +179,19 @@ export default function Inventory() {
                   <span>{set.partCount ?? 0} parts</span>
                   <span>{set.coresetCount ?? 0} coresets</span>
                 </div>
-                <p className="mt-1 text-xs text-muted-foreground">{set.sourceFileName}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{set.sourceFileName || "No PDF"}</p>
               </button>
               <div className="flex items-center justify-between border-t px-3 py-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setViewingSet(set)}
-                >
-                  <Eye className="mr-1.5 h-4 w-4" />View PDF
-                </Button>
-                <div className="flex items-center gap-1">
+                {set.sourceFileName && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setViewingSet(set)}
+                  >
+                    <Eye className="mr-1.5 h-4 w-4" />View PDF
+                  </Button>
+                )}
+                <div className="ml-auto flex items-center gap-1">
                   <Button
                     variant="ghost"
                     size="sm"
@@ -270,6 +280,13 @@ export default function Inventory() {
 
       {viewingSet && (
         <SetPdfModal setId={viewingSet.id} fileName={viewingSet.sourceFileName} onClose={() => setViewingSet(null)} />
+      )}
+
+      {addingSet && (
+        <AddSetModal
+          onClose={() => setAddingSet(false)}
+          onSaved={(id) => { setAddingSet(false); load(); navigate(`/inventory/${id}`) }}
+        />
       )}
 
       {editingSet && (
