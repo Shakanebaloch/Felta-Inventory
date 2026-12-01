@@ -1,8 +1,19 @@
-# CLAUDE.md
+# AGENTS.md
 
 Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
 **Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+
+## 0. Do Not Change or Run Anything Unless Explicitly Told To
+
+**This rule overrides every other instruction in this document.**
+
+- Do NOT change ANYTHING (files, code, config, data, dependencies, formatting) unless I explicitly tell you to. Analysis, questions, and plans are not permission to edit.
+- Do NOT run ANY commands unless I explicitly tell you to. This includes build, test, lint, install, migration, and script commands.
+- **NEVER run git commands**, ever. No `add`, `commit`, `push`, `pull`, `checkout`, `reset`, `stash`, `rebase`, `merge`, or branch operations. Not even read-only ones like `status` or `diff`, unless I explicitly ask.
+- If a task seems to require a command or an extra change, stop and ask first. Don't assume approval.
+- Permission applies only to the specific action I named, once. It does not carry over to later steps or later messages.
+- If any other section of this document (including "Goal-Driven Execution") says to write tests, run tests, or verify by running something, ignore it unless I explicitly ask for it. Describe how I can verify it manually instead.
 
 ## 1. Think Before Coding
 
