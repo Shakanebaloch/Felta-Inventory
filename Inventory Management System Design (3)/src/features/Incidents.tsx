@@ -28,6 +28,15 @@ interface Incident {
   reportedBy: string
 }
 
+interface BorrowedCoreset {
+  id: string
+  prop: string
+  item: string
+  borrower: string
+  status: string
+  itemType: string
+}
+
 interface RepairRecord {
   id: string
   date: string
@@ -127,6 +136,138 @@ function ThreeDots({ items }: { items: { label: string; icon: React.ReactNode; o
   )
 }
 
+// ─── Borrowed-coreset picker ──────────────────────────────────────────────────
+
+/**
+ * Search key for both the query and every field: lower-case letters and digits only,
+ * so "PROP 12" and "prop12" both match PROP-1234.
+ */
+const searchKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "")
+
+/** How closely a borrowed coreset matches the query; lower is closer, null means no match. */
+function matchScore(loan: BorrowedCoreset, key: string): number | null {
+  if (!key) return 0
+  const fields = [searchKey(loan.prop), searchKey(loan.item), searchKey(loan.borrower)]
+  const prefix = fields.findIndex((field) => field.startsWith(key))
+  if (prefix !== -1) return prefix
+  const partial = fields.findIndex((field) => field.includes(key))
+  return partial === -1 ? null : partial + fields.length
+}
+
+/** Closest matches first, at most 50 rendered options. */
+function matchCoresets(items: BorrowedCoreset[], query: string): BorrowedCoreset[] {
+  const key = searchKey(query)
+  const matches: { loan: BorrowedCoreset; index: number; score: number }[] = []
+  items.forEach((loan, index) => {
+    const score = matchScore(loan, key)
+    if (score !== null) matches.push({ loan, index, score })
+  })
+  return matches
+    .sort((a, b) => a.score - b.score || a.index - b.index)
+    .slice(0, 50)
+    .map((m) => m.loan)
+}
+
+function BorrowedCoresetPicker({
+  items, value, onSelect,
+}: {
+  items: BorrowedCoreset[]
+  value: string
+  onSelect: (loan: BorrowedCoreset) => void
+}) {
+  const [query, setQuery] = useState(value)
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const ref = useRef<HTMLDivElement>(null)
+
+  // Typing is only a search; leaving the field without picking restores the selection.
+  const reset = () => {
+    setOpen(false)
+    setQuery(value)
+  }
+
+  useEffect(() => {
+    if (!open) setQuery(value)
+  }, [value, open])
+
+  useEffect(() => {
+    setActive(0)
+  }, [query, items])
+
+  const matches = matchCoresets(items, query)
+
+  const choose = (loan: BorrowedCoreset) => {
+    onSelect(loan)
+    setQuery(loan.prop)
+    setOpen(false)
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault()
+      setOpen(true)
+      setActive((i) => Math.min(i + 1, Math.max(matches.length - 1, 0)))
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault()
+      setActive((i) => Math.max(i - 1, 0))
+    } else if (e.key === "Enter") {
+      if (!open) return
+      e.preventDefault()
+      if (matches[active]) choose(matches[active])
+    } else if (e.key === "Escape") {
+      reset()
+    }
+  }
+
+  return (
+    <div ref={ref} className="relative">
+      <input
+        className={inputCls + " font-mono"}
+        value={query}
+        placeholder="CS-XXXX"
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        onChange={(e) => { setQuery(e.target.value); setOpen(true) }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={onKeyDown}
+        onBlur={(e) => {
+          if (e.relatedTarget instanceof Node && ref.current?.contains(e.relatedTarget)) return
+          reset()
+        }}
+      />
+      {open && (
+        <div role="listbox" className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto bg-card border rounded-lg shadow-lg">
+          {items.length === 0 ? (
+            <div className="px-3 py-6 text-center text-sm text-muted-foreground">Nothing is currently borrowed.</div>
+          ) : matches.length === 0 ? (
+            <div className="px-3 py-6 text-center text-sm text-muted-foreground">No matches.</div>
+          ) : (
+            matches.map((loan, i) => (
+              <button
+                key={loan.id}
+                type="button"
+                role="option"
+                aria-selected={i === active}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => choose(loan)}
+                className={`flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left text-sm transition-colors ${i === active ? "bg-muted" : "hover:bg-muted"}`}
+              >
+                <span className="flex w-full items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-medium">{loan.prop}</span>
+                  <span className="text-xs text-muted-foreground">{loan.borrower}</span>
+                </span>
+                <span className="w-full truncate text-xs text-muted-foreground">{loan.item}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── Modals: Incidents ────────────────────────────────────────────────────────
 
 function ViewIncidentModal({ item, onClose }: { item: Incident; onClose: () => void }) {
@@ -155,9 +296,25 @@ function ViewIncidentModal({ item, onClose }: { item: Incident; onClose: () => v
 }
 
 function IncidentFormModal({
-  initial, title, onSave, onClose, error
-}: { initial: Incident; title: string; onSave: (i: Incident) => void; onClose: () => void; error?: string | null }) {
+  initial, title, onSave, onClose, error, borrowedCoresets
+}: { initial: Incident; title: string; onSave: (i: Incident) => void; onClose: () => void; error?: string | null; borrowedCoresets?: BorrowedCoreset[] }) {
   const [f, setF] = useState(initial)
+  const [picked, setPicked] = useState<BorrowedCoreset | null>(null)
+  const [propError, setPropError] = useState<string | null>(null)
+  const picking = Boolean(borrowedCoresets)
+  const chooseCoreset = (loan: BorrowedCoreset) => {
+    setPicked(loan)
+    setPropError(null)
+    setF(prev => ({ ...prev, prop: loan.prop, desc: loan.item }))
+  }
+  /** Only a value picked from the list may be submitted; typing is just a search. */
+  const submit = () => {
+    if (picking && (!picked || picked.prop !== f.prop)) {
+      setPropError("Pick a currently borrowed coreset from the list.")
+      return
+    }
+    onSave(f)
+  }
   const set = (k: keyof Incident) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF(prev => ({ ...prev, [k]: e.target.value }))
   return (
@@ -168,7 +325,16 @@ function IncidentFormModal({
           <Field label="Incident ID"><input className={inputCls + " font-mono"} value={f.id} onChange={set("id")} placeholder="Auto-generated if left blank" disabled={Boolean(initial.id)} /></Field>
           <Field label="Date Reported"><input type="date" className={inputCls} value={f.date} onChange={set("date")} /></Field>
           <Field label="Equipment Description"><input className={inputCls} value={f.desc} onChange={set("desc")} placeholder="Item name" /></Field>
-          <Field label="Property No."><input className={inputCls + " font-mono"} value={f.prop} onChange={set("prop")} placeholder="PROP-XXXX" /></Field>
+          <Field label="Property No.">
+            {picking ? (
+              <>
+                <BorrowedCoresetPicker items={borrowedCoresets ?? []} value={f.prop} onSelect={chooseCoreset} />
+                {propError && <p className="text-xs text-red-600">{propError}</p>}
+              </>
+            ) : (
+              <input className={inputCls + " font-mono"} value={f.prop} onChange={set("prop")} placeholder="PROP-XXXX" />
+            )}
+          </Field>
           <Field label="Category">
             <select className={selectCls} value={f.cat} onChange={set("cat")}>
               <option value="">Same as the item</option>
@@ -216,7 +382,7 @@ function IncidentFormModal({
         </Field>
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => onSave(f)}><AlertTriangle className="mr-2 h-4 w-4" />Save Incident</Button>
+          <Button onClick={submit}><AlertTriangle className="mr-2 h-4 w-4" />Save Incident</Button>
         </div>
       </div>
     </Modal>
@@ -474,6 +640,7 @@ export default function Incidents() {
   const [incidents, setIncidents] = useState<Incident[]>([])
   const [repairs, setRepairs] = useState<RepairRecord[]>([])
   const [replacements, setReplacements] = useState<ReplacementRecord[]>([])
+  const [borrowedCoresets, setBorrowedCoresets] = useState<BorrowedCoreset[]>([])
   const [modal, setModal] = useState<ModalState>({ kind: "none" })
   const [error, setError] = useState<string | null>(null)
   const close = () => {
@@ -482,11 +649,14 @@ export default function Incidents() {
   }
 
   const loadData = () => {
-    // Incidents, repairs and replacements all affect each other (and stock), so reload them together
+    // Incidents, repairs, replacements and loans all affect each other (and stock), so reload them together
     Promise.all([
       api.get<Incident[]>('/incidents').then(setIncidents),
       api.get<RepairRecord[]>('/repairs').then(setRepairs),
       api.get<ReplacementRecord[]>('/replacements').then(setReplacements),
+      api.get<BorrowedCoreset[]>('/loans').then(loans =>
+        setBorrowedCoresets(loans.filter(l => l.itemType === 'core_set' && l.status !== 'Returned'))
+      ),
     ]).catch((err) => setError(errorMessage(err)))
   }
 
@@ -844,7 +1014,7 @@ export default function Incidents() {
       </Card>
 
       {/* Modals */}
-      {modal.kind === "addIncident" && <IncidentFormModal initial={newIncident()} title="Add Incident" onSave={saveIncident} onClose={close} error={error} />}
+      {modal.kind === "addIncident" && <IncidentFormModal initial={newIncident()} title="Add Incident" onSave={saveIncident} onClose={close} error={error} borrowedCoresets={borrowedCoresets} />}
       {modal.kind === "viewIncident" && <ViewIncidentModal item={modal.item} onClose={close} />}
       {modal.kind === "editIncident" && <IncidentFormModal initial={modal.item} title="Edit Incident" onSave={saveIncident} onClose={close} error={error} />}
       {modal.kind === "resolveIncident" && <MarkResolvedModal id={modal.id} onClose={close} onConfirm={(data) => handleResolve(modal.id, data)} error={error} />}

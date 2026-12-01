@@ -1029,6 +1029,7 @@ export async function handleApiRequest(req, res) {
         id: r.id,
         item: r.item_name,
         prop: r.property_number,
+        itemType: r.item_type,
         borrower: r.borrower_name,
         contact: r.borrower_contact,
         qty: r.quantity,
@@ -1352,6 +1353,17 @@ export async function handleApiRequest(req, res) {
         const asset = requireAsset(trx, rawBody.property_number || rawBody.prop);
         const quantity = Number(rawBody.quantity ?? rawBody.qty ?? 1);
         requireQuantityFor(asset, quantity);
+
+        // The Add Incident form only offers coresets that are still on loan; reject a
+        // property number that doesn't match an open borrow record for a coreset.
+        const borrowed = trx.prepare(`
+          SELECT id FROM loans
+          WHERE property_number = ? AND item_type = 'core_set' AND status != 'Returned'
+          ORDER BY created_at DESC, rowid DESC LIMIT 1
+        `).get(asset.id);
+        if (!borrowed) {
+          throw new HttpError(400, `${asset.id} is not a currently borrowed coreset. Pick one from the list of borrowed coresets.`);
+        }
 
         const d = validate(incidentSchema, {
           id: rawBody.id ? String(rawBody.id).trim() : undefined,
