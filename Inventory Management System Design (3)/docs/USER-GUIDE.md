@@ -49,8 +49,13 @@ Inventory follows one workflow: **Set → Coresets → components**.
 
 1. Click **Add Set** and choose a complete-set parts-list PDF (for example `Spikeprime.pdf` or `EV3.pdf`).
 2. Felta reads the parts list. PDFs with a text layer are read directly; scanned PDFs are read with the built-in OCR, which takes longer.
+   Quantities such as `10x Cross axle`, `10 × Cross axle`, `Qty 10 Cross axle`, `10 pcs Cross axle` and a separate Qty column are recognised.
 3. **Review the extracted parts.** Tick the rows to include, and correct any name, quantity or category that OCR misread. You can add or remove rows here.
 4. Click **Save set & parts**. The set appears as a card on the Inventory page.
+
+If no parts are found, Felta says so instead of spinning forever. Choose **Try OCR on all pages** to read the PDF as images, or
+**Enter parts manually** to fill in the list yourself. **Cancel** stops the current scan. OCR is offline, English-only and can take
+a minute on long documents.
 
 The original PDF is saved with the set (and included in backups). Click **PDF** on a card to download it again.
 

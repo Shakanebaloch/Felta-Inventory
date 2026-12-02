@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS core_sets (
     description TEXT NOT NULL,
     brand TEXT NOT NULL,
     location TEXT NOT NULL,
-    status TEXT CHECK(status IN ('In Stock', 'Low Stock', 'Out of Stock')) NOT NULL DEFAULT 'In Stock',
+    status TEXT CHECK(status IN ('Available', 'Borrowed')) NOT NULL DEFAULT 'Available',
     completion_status TEXT CHECK(completion_status IN ('Complete', 'Incomplete')) NOT NULL DEFAULT 'Incomplete',
     accountable_person_id TEXT REFERENCES users(id) ON DELETE SET NULL,
     accountable_person_name TEXT,

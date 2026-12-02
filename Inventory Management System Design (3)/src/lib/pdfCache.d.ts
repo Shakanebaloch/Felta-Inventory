@@ -16,3 +16,4 @@ export declare function writeCache(
   key: string,
   result: { parts: any[]; usedOcr: boolean; pageCount: number }
 ): void
+export declare function clearPdfCache(storage: Storage | null): void

@@ -113,7 +113,7 @@ function LoanFormModal({
           <Field label="Item / Equipment"><input className={inputCls} value={editing ? f.item : ""} placeholder="Filled in from the property number" disabled /></Field>
           <Field label="Quantity"><input type="number" className={inputCls} value={f.qty} onChange={set("qty")} min={1} disabled={editing} /></Field>
           <Field label="Borrower Name"><input className={inputCls} value={f.borrower} onChange={set("borrower")} placeholder="Full name" /></Field>
-          <Field label="Contact No."><input className={inputCls} value={f.contact} onChange={set("contact")} placeholder="09XXXXXXXXX" /></Field>
+          <Field label="Contact No."><input className={inputCls} value={f.contact} onChange={(e) => set("contact")({ target: { value: e.target.value.replace(/\D/g, "").slice(0, 11) } })} inputMode="numeric" maxLength={11} placeholder="09XXXXXXXXX" /></Field>
           <Field label="Date Borrowed"><input type="date" className={inputCls} value={f.date} onChange={set("date")} /></Field>
           <Field label="Due Date"><input type="date" className={inputCls} value={f.due} onChange={set("due")} /></Field>
           <div className="col-span-2">
@@ -340,6 +340,7 @@ export default function Loans() {
     if (!loan.date) return setError("Date Borrowed is required.")
     if (loan.date > localDate()) return setError("Date Borrowed cannot be a future date.")
     if (loan.due && loan.due < loan.date) return setError("Due Date cannot be earlier than Date Borrowed.")
+    if (!/^\d{11}$/.test(loan.contact || "")) return setError("Contact number must be exactly 11 digits.")
 
     // Send only the short field names the form owns; the server prefers the
     // server-side canonical names in edits, so sending those too would shadow the edit.
@@ -367,6 +368,14 @@ export default function Loans() {
       condition: loan.condition,
       notes: loan.notes
     }))
+
+  const deleteLoan = (loan: Loan) => {
+    const detail = loan.status === "Returned"
+      ? "This returned loan record will be removed. This cannot be undone."
+      : "This loan is still out. Deleting it will cancel the loan and restore stock. This cannot be undone."
+    if (!window.confirm(`Delete loan ${loan.id}?\n\n${detail}`)) return
+    attempt(() => api.delete(`/loans/${loan.id}`))
+  }
 
   const activeLoans = loans.filter(l => l.status !== "Returned")
   const returns = loans.filter(l => l.status === "Returned")
@@ -481,6 +490,7 @@ export default function Loans() {
               <TableHead className="text-right">Qty</TableHead>
               <TableHead>Date Borrowed</TableHead>
               <TableHead>{activeTab === "returns" ? "Date Returned" : "Due Date"}</TableHead>
+              {activeTab === "returns" && <TableHead>Condition on Return</TableHead>}
               <TableHead>Status</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
@@ -488,7 +498,7 @@ export default function Loans() {
           <TableBody>
             {displayLoans.length === 0 && (
               <EmptyRow
-                colSpan={9}
+                colSpan={activeTab === "returns" ? 10 : 9}
                 filtered={tabLoans.length > 0}
                 empty={activeTab === "loans" ? "Nothing is on loan right now. Click “Log Borrow” to record a borrowing." : "No returns have been recorded yet."}
               />
@@ -504,6 +514,7 @@ export default function Loans() {
                 <TableCell className={loan.status === "Overdue" ? "text-red-600 font-medium" : "text-muted-foreground"}>
                   {activeTab === "returns" ? loan.returnDate : loan.due}
                 </TableCell>
+                {activeTab === "returns" && <TableCell>{loan.condition || "Good"}</TableCell>}
                 <TableCell><LoanStatusBadge status={loan.status} /></TableCell>
                 <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-0.5">
@@ -512,6 +523,9 @@ export default function Loans() {
                     </Button>
                     <Button variant="ghost" size="icon" title="Edit" onClick={() => setModal({ kind: "editLoan", loan })}>
                       <Edit className="h-4 w-4 text-muted-foreground" />
+                    </Button>
+                    <Button variant="ghost" size="icon" title="Delete" onClick={() => deleteLoan(loan)}>
+                      <Trash2 className="h-4 w-4 text-red-600" />
                     </Button>
                     {loan.status !== "Returned" && (
                       <Button variant="outline" size="sm" onClick={() => setModal({ kind: "processReturn", loan })}>

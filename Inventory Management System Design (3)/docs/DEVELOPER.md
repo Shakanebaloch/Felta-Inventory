@@ -183,11 +183,16 @@ The redesigned Inventory starts with a PDF upload, not a general-items list.
   `/api/sets/:id/coresets[/:csId]` (create/edit/delete a coreset). Deleting a set is refused while it has coresets;
   deleting a coreset is refused while it has loan or incident history.
 - **Extraction is browser-only:** `src/lib/pdfExtract.ts` uses pdf.js for text layers and Tesseract.js for scanned pages.
-  Tesseract's worker, WASM core and English traineddata are checked into `public/tess/`, so no CDN or network access is needed.
-  Speed: the OCR worker pool is warmed up on idle after sign-in, scanned pages are OCR'd two at a time in memory-safe batches,
-  pages that yield no parts are retried once at higher resolution, and results are cached by SHA-256 fingerprint in
-  `src/lib/pdfCache.js` (bump `PARSER_VERSION` when parsing rules change). The review dialog in `src/features/Inventory.tsx`
-  is intentional: extraction is a heuristic and must be confirmed by the user.
+  Pure parsing lives in `src/lib/pdfParse.js` (plain JS, covered by Node tests); it groups text items into visual lines so
+  quantity/name columns work, and accepts `10x`, `10 ×`, `Qty`, `pcs` and leading-number layouts. Tesseract's worker, WASM core
+  and English traineddata are checked into `public/tess/`, so no CDN or network access is needed.
+  Speed: the OCR worker pool is warmed up on idle after sign-in, scanned pages are OCR'd in small memory-safe batches (up to
+  three workers), pages that yield no parts are retried once at higher resolution, and non-empty results are cached by SHA-256
+  fingerprint in `src/lib/pdfCache.js` (bump `PARSER_VERSION` when parsing rules change). Empty results are never cached, and
+  short documents with a text layer but no matches get an automatic OCR pass.
+  The dialog in `src/features/Inventory.tsx` tracks `extracting | ready | empty` explicitly: an empty result offers
+  **Try OCR on all pages** (force OCR, ignore cache) and **Enter parts manually**, so a failed heuristic can never leave a
+  spinner running. The review dialog is intentional: extraction is a heuristic and must be confirmed by the user.
 - **General Inventory was removed from the UI only.** The `inventory_items` table, API and existing rows are untouched so old
   loans, incidents and repairs remain viewable. `Borrowing & Returns` is one route backed by `src/features/Loans.tsx`; `?tab=returns` opens the Returns tab.
 - **Audit:** new set/coreset events are logged under the existing `Inventory` module, avoiding a change to the `audit_logs` CHECK constraint.

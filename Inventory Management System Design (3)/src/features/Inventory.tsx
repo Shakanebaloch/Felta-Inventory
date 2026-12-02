@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useNavigate } from "react-router"
-import { Plus, FileText, Trash2, Eye, Pencil, ChevronRight, Loader2, AlertCircle, Package2 } from "lucide-react"
+import { Plus, FileText, Trash2, Eye, Pencil, ChevronRight, Loader2, AlertCircle, Package2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/Button"
 import { Card } from "@/components/ui/Card"
 import { Modal } from "@/components/ui/Modal"
@@ -15,6 +15,8 @@ import { extractPartsFromPdf, type ExtractionProgress } from "@/lib/pdfExtract"
 const errorMessage = (err: unknown) =>
   err instanceof Error ? err.message : typeof err === "string" ? err : "Something went wrong."
 
+type ExtractionStatus = "idle" | "extracting" | "ready" | "empty"
+
 /** Inventory starts here: upload a complete-set PDF, review its parts, then open the set. */
 export default function Inventory() {
   const navigate = useNavigate()
@@ -24,16 +26,19 @@ export default function Inventory() {
   const [error, setError] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [confirmDelete, setConfirmDelete] = React.useState<UploadedSet | null>(null)
+  const [deleteError, setDeleteError] = React.useState<string | null>(null)
   const [viewingSet, setViewingSet] = React.useState<UploadedSet | null>(null)
   const [editingSet, setEditingSet] = React.useState<UploadedSet | null>(null)
   const [addingSet, setAddingSet] = React.useState(false)
 
   // Upload / extraction dialog state
   const [file, setFile] = React.useState<File | null>(null)
+  const [status, setStatus] = React.useState<ExtractionStatus>("idle")
   const [progress, setProgress] = React.useState<ExtractionProgress | null>(null)
   const [parts, setParts] = React.useState<ExtractedPart[]>([])
   const [usedOcr, setUsedOcr] = React.useState(false)
   const [fromCache, setFromCache] = React.useState(false)
+  const [suggestOcr, setSuggestOcr] = React.useState(false)
   const [brand, setBrand] = React.useState("")
   const [abort, setAbort] = React.useState<AbortController | null>(null)
 
@@ -53,35 +58,65 @@ export default function Inventory() {
     setFile(null)
     setParts([])
     setProgress(null)
+    setStatus("idle")
     setBrand("")
+    setUsedOcr(false)
     setFromCache(false)
+    setSuggestOcr(false)
     setBusy(false)
     if (fileInput.current) fileInput.current.value = ""
   }
 
-  const onChooseFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const chosen = event.target.files?.[0]
-    if (!chosen) return
+  const runExtraction = async (chosen: File, options?: { forceOcr?: boolean; ignoreCache?: boolean }) => {
+    abort?.abort()
+    const controller = new AbortController()
+    setAbort(controller)
     setError(null)
-    setFile(chosen)
-    setBrand(chosen.name.replace(/\.pdf$/i, ""))
-    setProgress({ phase: "reading", page: 0, pages: 0, percent: 0, detail: "Opening PDF..." })
+    setProgress({
+      phase: "reading", page: 0, pages: 0, percent: 0,
+      detail: options?.forceOcr ? "Preparing OCR..." : "Opening PDF...",
+    })
     setParts([])
     setUsedOcr(false)
     setFromCache(false)
-    const controller = new AbortController()
-    setAbort(controller)
+    setSuggestOcr(false)
+    setStatus("extracting")
     try {
-      const result = await extractPartsFromPdf(chosen, setProgress, controller.signal)
+      const result = await extractPartsFromPdf(chosen, setProgress, controller.signal, options)
       setParts(result.parts)
-      setUsedOcr(result.usedOcr)
+      setUsedOcr(Boolean(result.usedOcr))
       setFromCache(Boolean(result.fromCache))
+      setSuggestOcr(Boolean(result.suggestOcr))
+      // An empty result is a finished extraction, not a spinner: give the user
+      // a retry and a manual-editing path instead of waiting forever.
+      setStatus(result.parts.length > 0 ? "ready" : "empty")
     } catch (err) {
+      // A superseded extraction must not close the dialog for the newer file.
+      if (controller.signal.aborted) return
       if ((err as Error)?.name !== "AbortError") setError(errorMessage(err))
       closeUpload()
     } finally {
-      setAbort(null)
+      setAbort((current) => (current === controller ? null : current))
     }
+  }
+
+  const onChooseFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const chosen = event.target.files?.[0]
+    if (!chosen) return
+    event.target.value = ""
+    setFile(chosen)
+    setBrand(chosen.name.replace(/\.pdf$/i, ""))
+    void runExtraction(chosen)
+  }
+
+  const rescanWithOcr = () => {
+    if (!file) return
+    void runExtraction(file, { forceOcr: true, ignoreCache: true })
+  }
+
+  const enterManually = () => {
+    setParts([])
+    setStatus("ready")
   }
 
   const saveSet = async () => {
@@ -107,14 +142,13 @@ export default function Inventory() {
 
   const deleteSet = async () => {
     if (!confirmDelete) return
-    setError(null)
+    setDeleteError(null)
     try {
       await api.deleteSet(confirmDelete.id)
       setConfirmDelete(null)
       load()
     } catch (err) {
-      setError(errorMessage(err))
-      setConfirmDelete(null)
+      setDeleteError(errorMessage(err))
     }
   }
 
@@ -143,7 +177,7 @@ export default function Inventory() {
         />
       </div>
 
-      <ErrorBanner message={error} />
+      {!file && !confirmDelete && <ErrorBanner message={error} />}
 
       {loading ? (
         <div className="flex items-center gap-2 text-muted-foreground py-12 justify-center">
@@ -205,7 +239,7 @@ export default function Inventory() {
                     variant="ghost"
                     size="sm"
                     className="text-red-600 hover:text-red-700"
-                    onClick={() => setConfirmDelete(set)}
+                    onClick={() => { setDeleteError(null); setConfirmDelete(set) }}
                     aria-label={`Delete ${set.name}`}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -221,11 +255,11 @@ export default function Inventory() {
       <Modal
         isOpen={Boolean(file)}
         onClose={closeUpload}
-        title={progress && parts.length === 0 ? "Extracting parts" : "Review extracted parts"}
+        title={status === "extracting" ? "Extracting parts" : status === "empty" ? "No parts found" : "Review extracted parts"}
         description={file ? `${file.name}${fromCache ? " · saved extraction" : usedOcr ? " · OCR was used for scanned pages" : ""}` : ""}
         className="max-w-4xl"
       >
-        {parts.length === 0 ? (
+        {status === "extracting" ? (
           <div className="py-10 text-center">
             <Loader2 className="mx-auto h-8 w-8 animate-spin text-primary" />
             <p className="mt-4 font-medium">{progress?.detail || "Reading PDF..."}</p>
@@ -237,8 +271,29 @@ export default function Inventory() {
             </p>
             {abort && <Button variant="outline" className="mt-4" onClick={closeUpload}>Cancel</Button>}
           </div>
+        ) : status === "empty" ? (
+          <div className="py-10 text-center">
+            <AlertCircle className="mx-auto h-8 w-8 text-amber-500" />
+            <p className="mt-4 font-medium">No parts were found in this PDF.</p>
+            <p className="mx-auto mt-2 max-w-lg text-sm text-muted-foreground">
+              {suggestOcr
+                ? "Its text layer could not be read as a parts list. Try OCR on every page, or enter the parts yourself."
+                : "The parts may use a different format (for example “Qty 10 Name” instead of “10x Name”), or the pages may be scanned."}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <Button onClick={rescanWithOcr}>
+                <RefreshCw className="mr-2 h-4 w-4" />Try OCR on all pages
+              </Button>
+              <Button variant="outline" onClick={enterManually}>Enter parts manually</Button>
+              <Button variant="ghost" onClick={closeUpload}>Cancel</Button>
+            </div>
+            <p className="mt-4 text-xs text-muted-foreground">
+              OCR is offline and English-only, and can take a minute for long documents.
+            </p>
+          </div>
         ) : (
           <div className="space-y-4">
+            <ErrorBanner message={error} />
             <p className="text-sm text-muted-foreground">
               Check the quantities and names below, then save. Anything OCR misread can be corrected here.
             </p>
@@ -267,13 +322,14 @@ export default function Inventory() {
       </Modal>
 
       {/* Delete confirmation */}
-      <Modal isOpen={Boolean(confirmDelete)} onClose={() => setConfirmDelete(null)}
+      <Modal isOpen={Boolean(confirmDelete)} onClose={() => { setConfirmDelete(null); setDeleteError(null) }}
         title="Delete set" description={confirmDelete?.name}>
+        <ErrorBanner message={deleteError} />
         <p className="text-sm text-muted-foreground">
           This permanently removes the set, its parts list and the uploaded PDF. Sets that still have coresets cannot be deleted.
         </p>
         <div className="mt-6 flex justify-end gap-2">
-          <Button variant="outline" onClick={() => setConfirmDelete(null)}>Cancel</Button>
+          <Button variant="outline" onClick={() => { setConfirmDelete(null); setDeleteError(null) }}>Cancel</Button>
           <Button variant="destructive" onClick={deleteSet}>Delete set</Button>
         </div>
       </Modal>

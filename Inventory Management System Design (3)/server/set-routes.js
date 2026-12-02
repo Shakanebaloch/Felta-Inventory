@@ -20,7 +20,7 @@ import { getDb, transaction, nowIso, today } from './db.js';
 import { HttpError } from './errors.js';
 import { logAudit } from './audit.js';
 import { generateId, nextSequence } from './ids.js';
-import { resolveAsset } from './stock.js';
+import { resolveAsset, activeLoansFor } from './stock.js';
 
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
 const MAX_JSON_BYTES = 1024 * 1024;
@@ -261,6 +261,11 @@ function mapCoreset(db, row, setId) {
       notes: c.notes || '',
     }));
   const missingParts = computeMissingParts(db, setId, components);
+  const ids = [row.id, ...components.map((c) => c.id)];
+  const placeholders = ids.map(() => '?').join(',');
+  const hasUnresolvedIncident = ids.length > 0 && Boolean(
+    db.prepare(`SELECT 1 FROM incidents WHERE property_number IN (${placeholders}) AND status != 'Resolved' LIMIT 1`).get(...ids)
+  );
   return {
     id: row.id,
     category: row.category,
@@ -269,6 +274,7 @@ function mapCoreset(db, row, setId) {
     loc: row.location,
     status: row.status,
     completionStatus: computeCompletionStatus(db, setId, components, missingParts),
+    hasUnresolvedIncident,
     missingParts,
     personAccountable: row.accountable_person_name || '',
     acquisitionDate: row.acquisition_date || '',
@@ -491,7 +497,7 @@ export async function handleSetRequest({ req, res, pathname, method, query, user
         INSERT INTO core_sets (
           id, category, description, brand, location, status, completion_status,
           accountable_person_name, acquisition_date, notes, created_at, updated_at
-        ) VALUES (?, 'Robotics Kit', ?, ?, ?, 'In Stock', 'Incomplete', ?, ?, ?, ?, ?)
+        ) VALUES (?, 'Robotics Kit', ?, ?, ?, 'Available', 'Incomplete', ?, ?, ?, ?, ?)
       `).run(
         id, description, brand, location,
         String(body.personAccountable || body.accountable_person_name || '').trim().slice(0, 200),
@@ -529,7 +535,7 @@ export async function handleSetRequest({ req, res, pathname, method, query, user
     return sendJson(res, 201, { success: true, coreset: result });
   }
 
-  // PUT /api/sets/:id/coresets/:csId — edit the coreset's own details.
+  // PUT /api/sets/:id/coresets/:csId — edit the coreset's own details and, optionally, its components.
   if (action === 'coresets' && childId && method === 'PUT') {
     const linked = db.prepare('SELECT 1 FROM set_coresets WHERE set_id = ? AND core_set_id = ?').get(setId, childId);
     if (!linked) throw new HttpError(404, 'Coreset not found in this set');
@@ -538,8 +544,9 @@ export async function handleSetRequest({ req, res, pathname, method, query, user
     const location = String(body.location || '').trim().slice(0, 200);
     if (!description) throw new HttpError(400, 'Coreset label is required.');
     if (!location) throw new HttpError(400, 'Location is required.');
-    const status = ['In Stock', 'Borrowed', 'Under Repair'].includes(body.status) ? body.status : 'In Stock';
+    const status = ['Available', 'Borrowed'].includes(body.status) ? body.status : 'Available';
     transaction(() => {
+      const now = nowIso();
       db.prepare(`
         UPDATE core_sets
         SET description = ?, location = ?, status = ?, accountable_person_name = ?, notes = ?, updated_at = ?
@@ -547,8 +554,66 @@ export async function handleSetRequest({ req, res, pathname, method, query, user
       `).run(
         description, location, status,
         String(body.personAccountable || '').trim().slice(0, 200),
-        String(body.notes || '').trim(), nowIso(), childId
+        String(body.notes || '').trim(), now, childId
       );
+
+      if (Array.isArray(body.components)) {
+        const incoming = body.components
+          .filter((c) => c && String(c.name || '').trim())
+          .map((c) => ({
+            id: c.id ? String(c.id).trim() : undefined,
+            name: String(c.name || '').trim().slice(0, 200),
+            category: CATEGORIES.has(c.category) ? c.category : 'Accessory',
+            serial_number: String(c.serial_number ?? c.serial ?? '').trim().slice(0, 100),
+            condition: CONDITIONS.has(c.condition) ? c.condition : 'Serviceable',
+            status: STATUSES.has(c.status) ? c.status : 'Available',
+            notes: String(c.notes || '').trim().slice(0, 500),
+          }));
+
+        const existing = db.prepare(`SELECT id FROM core_set_components WHERE core_set_id = ?`).all(childId).map((r) => r.id);
+        const taken = new Set([...existing, ...incoming.map((c) => c.id).filter(Boolean)]);
+        const keepIds = new Set();
+        const csRow = db.prepare('SELECT accountable_person_name, acquisition_date FROM core_sets WHERE id = ?').get(childId);
+
+        for (const c of incoming) {
+          let compId = c.id;
+          if (compId) {
+            const owner = db.prepare(`SELECT core_set_id FROM core_set_components WHERE id = ?`).get(compId);
+            if (!owner || owner.core_set_id !== childId) throw new HttpError(409, `Component ${compId} does not belong to this coreset.`);
+          } else {
+            compId = allocComponentId(db, childId, taken);
+            taken.add(compId);
+          }
+          keepIds.add(compId);
+
+          const owner = db.prepare(`SELECT id FROM core_set_components WHERE id = ?`).get(compId);
+          if (owner) {
+            db.prepare(`
+              UPDATE core_set_components SET
+                name = ?, category = ?, serial_number = ?, condition = ?, status = ?, notes = ?, updated_at = ?
+              WHERE id = ?
+            `).run(c.name, c.category, c.serial_number, c.condition, c.status, c.notes, now, compId);
+          } else {
+            db.prepare(`
+              INSERT INTO core_set_components (
+                id, core_set_id, name, category, serial_number, condition, status,
+                accountable_person_name, acquisition_date, notes, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+              compId, childId, c.name, c.category, c.serial_number, c.condition, c.status,
+              String(csRow?.accountable_person_name || '').trim(), csRow?.acquisition_date || today(), c.notes, now, now
+            );
+          }
+        }
+
+        for (const compId of existing) {
+          if (keepIds.has(compId)) continue;
+          const loans = activeLoansFor(db, compId);
+          if (loans.length > 0) throw new HttpError(409, `Cannot remove component ${compId}: it is on loan (${loans.map((l) => l.id).join(', ')}).`);
+          db.prepare(`DELETE FROM core_set_components WHERE id = ?`).run(compId);
+        }
+      }
+
       logAudit('Inventory', 'Edited coreset', description, childId, 'Success',
         `Coreset ${childId} was edited.`, null, { description, location, status }, userName);
     });
@@ -575,27 +640,51 @@ export async function handleSetRequest({ req, res, pathname, method, query, user
       const missing = computeMissingParts(db, setId, components).find((m) => m.partId === part.id);
       if (!missing) throw new HttpError(409, `${part.name} is already present in this coreset.`);
 
-      const taken = new Set(components.map((c) => c.id));
-      const compId = allocComponentId(db, childId, taken);
-      const name = missing.missing > 1 ? `${part.name} ×${missing.missing}` : part.name;
+      const targetKey = basePartName(part.name);
+      const matching = components
+        .filter((c) => basePartName(c.name) === targetKey)
+        .sort((a, b) => {
+          const ready = (c) => c.condition === 'Serviceable' && c.status === 'Available' ? 0 : 1;
+          return ready(a) - ready(b);
+        });
       const now = nowIso();
-      db.prepare(`
-        INSERT INTO core_set_components (
-          id, core_set_id, name, category, serial_number, condition, status,
-          accountable_person_name, acquisition_date, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 'Serviceable', 'Available', ?, ?, '', ?, ?)
-      `).run(
-        compId, childId, name,
-        CATEGORIES.has(part.category) ? part.category : 'Accessory',
-        part.serial_number || '',
-        cs.accountable_person_name || '',
-        cs.acquisition_date || today(),
-        now, now
-      );
+      let affectedId;
+      let name;
 
-      logAudit('Inventory', 'Added missing coreset part', name, compId, 'Success',
-        `Part ${part.name} was added to coreset ${childId}.`, null,
-        { partId: part.id, name, quantity: missing.missing }, userName);
+      if (matching.length > 0) {
+        const target = matching[0];
+        const oldQty = componentUnits(target.name);
+        const newQty = oldQty + missing.missing;
+        const baseName = String(target.name || part.name).trim().replace(/\s+×\s*\d+\s*$/u, '').trim() || part.name;
+        name = newQty > 1 ? `${baseName} ×${newQty}` : baseName;
+        db.prepare(`UPDATE core_set_components SET name = ?, updated_at = ? WHERE id = ?`).run(name, now, target.id);
+        affectedId = target.id;
+        logAudit('Inventory', 'Restored missing coreset part', name, target.id, 'Success',
+          `Part ${part.name} quantity was restored in coreset ${childId}.`, 
+          { id: target.id, name: target.name, quantity: oldQty },
+          { id: target.id, name, quantity: newQty }, userName);
+      } else {
+        const taken = new Set(components.map((c) => c.id));
+        const compId = allocComponentId(db, childId, taken);
+        name = missing.missing > 1 ? `${part.name} ×${missing.missing}` : part.name;
+        db.prepare(`
+          INSERT INTO core_set_components (
+            id, core_set_id, name, category, serial_number, condition, status,
+            accountable_person_name, acquisition_date, notes, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, 'Serviceable', 'Available', ?, ?, '', ?, ?)
+        `).run(
+          compId, childId, name,
+          CATEGORIES.has(part.category) ? part.category : 'Accessory',
+          part.serial_number || '',
+          cs.accountable_person_name || '',
+          cs.acquisition_date || today(),
+          now, now
+        );
+        affectedId = compId;
+        logAudit('Inventory', 'Added missing coreset part', name, compId, 'Success',
+          `Part ${part.name} was added to coreset ${childId}.`, null,
+          { partId: part.id, name, quantity: missing.missing }, userName);
+      }
 
       const updated = db.prepare('SELECT * FROM core_sets WHERE id = ?').get(childId);
       return mapCoreset(db, updated, setId);
@@ -607,11 +696,11 @@ export async function handleSetRequest({ req, res, pathname, method, query, user
   if (action === 'coresets' && childId && method === 'DELETE') {
     const linked = db.prepare('SELECT 1 FROM set_coresets WHERE set_id = ? AND core_set_id = ?').get(setId, childId);
     if (!linked) throw new HttpError(404, 'Coreset not found in this set');
-    const loans = db.prepare(`SELECT COUNT(*) AS count FROM loans WHERE property_number = ?`).get(childId).count;
-    const incidents = db.prepare(`SELECT COUNT(*) AS count FROM incidents WHERE property_number = ?`).get(childId).count;
+    const loans = db.prepare(`SELECT COUNT(*) AS count FROM loans WHERE property_number = ? AND status != 'Returned'`).get(childId).count;
+    const incidents = db.prepare(`SELECT COUNT(*) AS count FROM incidents WHERE property_number = ? AND status != 'Resolved'`).get(childId).count;
     if (loans || incidents) {
       throw new HttpError(409,
-        `Cannot delete ${childId}: it has ${loans} loan record(s) and ${incidents} incident record(s).`);
+        `Cannot delete ${childId}: it has ${loans} active loan(s) and ${incidents} unresolved incident(s). Return loans and resolve incidents first.`);
     }
     transaction(() => {
       db.prepare('DELETE FROM set_coresets WHERE core_set_id = ?').run(childId);

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CACHE_NAME, MAX_CACHE_ENTRIES, PARSER_VERSION,
-  cacheKey, readCache, writeCache,
+  cacheKey, clearPdfCache, readCache, writeCache,
 } from '../src/lib/pdfCache.js';
 
 function fakeStorage() {
@@ -10,6 +10,7 @@ function fakeStorage() {
   return {
     getItem: (key) => (values.has(key) ? values.get(key) : null),
     setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
     values,
   };
 }
@@ -50,6 +51,24 @@ test('the cache prunes old entries so it stays bounded', () => {
   assert.equal(Object.keys(entries).length, MAX_CACHE_ENTRIES);
   assert.equal(readCache(storage, cacheKey('hash0', 0)), null);
   assert.ok(readCache(storage, cacheKey(`hash${MAX_CACHE_ENTRIES + 4}`, MAX_CACHE_ENTRIES + 4)));
+});
+
+test('an empty extraction is never cached, so a PDF can be scanned again', () => {
+  const storage = fakeStorage();
+  const key = cacheKey('empty', 100);
+  writeCache(storage, key, { parts: [], usedOcr: false, pageCount: 2 });
+  assert.equal(readCache(storage, key), null);
+  assert.equal(storage.getItem(CACHE_NAME), null);
+});
+
+test('clearing the cache removes every saved extraction', () => {
+  const storage = fakeStorage();
+  const key = cacheKey('clear-me', 100);
+  writeCache(storage, key, result('Cross axle 2m'));
+  assert.ok(readCache(storage, key));
+  clearPdfCache(storage);
+  assert.equal(readCache(storage, key), null);
+  assert.doesNotThrow(() => clearPdfCache(null));
 });
 
 test('corrupt or unavailable storage never throws', () => {

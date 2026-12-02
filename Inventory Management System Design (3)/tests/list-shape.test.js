@@ -27,7 +27,7 @@ test('editable list rows contain no canonical duplicate fields', async () => {
     components: [{ name: 'Wheel', category: 'Accessory' }],
   }, token);
   await api(port, 'POST', '/loans', {
-    property_number: itemId, borrower_name: 'Juan', borrower_contact: '555',
+    property_number: itemId, borrower_name: 'Juan', borrower_contact: '09171234567',
     quantity: 1, purpose: 'Class',
   }, token);
   await api(port, 'POST', '/incidents', {

@@ -47,8 +47,8 @@ test('Add Coreset lists parts by category and keeps checkbox selection aligned',
   const motorGroup = page.locator('[data-testid="add-coreset-component-group"][data-category="Motor"]')
   await expect(motorGroup.getByTestId('add-coreset-part').locator('span:first-of-type')).toHaveText(['Alpha motor', 'Beta motor'])
 
-  // Uncheck a grouped part to prove the index-based selection still targets it.
-  await motorGroup.getByTestId('add-coreset-part').filter({ hasText: 'Beta motor' }).getByRole('checkbox').uncheck()
+  // Set a grouped part's quantity to 0 to prove selection still targets it.
+  await motorGroup.getByTestId('add-coreset-part').filter({ hasText: 'Beta motor' }).getByLabel('Quantity for Beta motor').fill('0')
   await page.getByPlaceholder('e.g. STEM Room cabinet 2').fill('Room 1')
   await page.getByRole('button', { name: 'Add Coreset' }).last().click()
 

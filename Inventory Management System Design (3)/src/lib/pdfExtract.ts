@@ -6,6 +6,15 @@ import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { createWorker, createScheduler, type Scheduler } from 'tesseract.js'
 import { cacheKey, readCache, writeCache } from './pdfCache.js'
+import {
+  inferCategory,
+  rowsFromOcrText,
+  rowsFromTextItems,
+  splitQuantityRuns,
+  textLines,
+} from './pdfParse.js'
+
+export { inferCategory, splitQuantityRuns }
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -31,6 +40,15 @@ export interface ExtractionResult {
   usedOcr: boolean
   pageCount: number
   fromCache?: boolean
+  /** Text was present but no parts were recognised; OCR may help. */
+  suggestOcr?: boolean
+}
+
+export interface ExtractionOptions {
+  /** OCR every page, even when a readable text layer exists. */
+  forceOcr?: boolean
+  /** Ignore a saved extraction for this file. */
+  ignoreCache?: boolean
 }
 
 const ASSET_DIR = (() => {
@@ -40,6 +58,8 @@ const ASSET_DIR = (() => {
 
 const OCR_SCALE = 2
 const OCR_RETRY_SCALE = 3
+/** Short documents with a text layer but no matches get an automatic OCR pass. */
+const AUTO_OCR_MAX_PAGES = 8
 
 let ocrScheduler: Promise<Scheduler> | null = null
 let warmStarted = false
@@ -54,10 +74,10 @@ function workerOptions() {
   }
 }
 
-/** Two workers is a good balance: roughly twice the speed of one without doubling memory too far. */
+/** Up to three workers: faster than two on 4+ core machines, still memory-safe. */
 function workerCount(): number {
   const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 2
-  return Math.max(1, Math.min(2, cores - 1))
+  return Math.max(1, Math.min(3, cores - 1))
 }
 
 async function getOcrScheduler(): Promise<Scheduler> {
@@ -111,40 +131,6 @@ function cacheStorage(): Storage | null {
 
 // ─── Parsing helpers ────────────────────────────────────────────────────────────
 
-export function inferCategory(name: string): string {
-  const n = name.toLowerCase()
-  if (/(smart )?hub|ev3 brick|programmable brick|controller/.test(n)) return 'Controller Hub'
-  if (/motor|servo/.test(n)) return 'Motor'
-  if (/sensor|ultrasonic|gyro|colour|color|infrared/.test(n)) return 'Sensor'
-  if (/battery|power pack/.test(n)) return 'Battery'
-  if (/axle|beam|plate|connector|wheel|tyre|tire|peg|biscuit|tile|gear|ball|tube|rod|clip|rubber|track|brick|cross block/.test(n)) return 'Accessory'
-  return 'Robotics Kit'
-}
-
-/**
- * Split "10x Cross axle ... 1xLarge Hub" into quantity/name pairs. The `x` must be followed
- * by a letter, so sizes such as "ø24x7mm" and "2x2" are not mistaken for quantities.
- */
-export function splitQuantityRuns(text: string): Array<{ quantity: number; name: string }> {
-  const found: Array<{ quantity: number; name: string }> = []
-  const pattern = /(^|[^0-9A-Za-z])(\d{1,3})\s*[xX]\s*(?=[A-Za-z])/g
-  const matches = [...text.matchAll(pattern)]
-  for (let i = 0; i < matches.length; i++) {
-    const m = matches[i]
-    const nameStart = m.index! + m[0].length
-    const nameEnd = i + 1 < matches.length ? matches[i + 1].index! : text.length
-    const name = text.slice(nameStart, nameEnd)
-      .replace(/\s+/g, ' ')
-      .replace(/^[\s\-–—:;,]+|[\s\-–—:;,]+$/g, '')
-      .slice(0, 160)
-    if (name.length < 2 || !/[A-Za-z]/.test(name)) continue
-    const quantity = Number(m[2])
-    if (quantity < 1 || quantity > 10000) continue
-    found.push({ quantity, name })
-  }
-  return found
-}
-
 function toParts(rows: Array<{ quantity: number; name: string }>): ExtractedPart[] {
   const merged = new Map<string, ExtractedPart>()
   for (const row of rows) {
@@ -183,8 +169,11 @@ async function renderPageToCanvas(page: pdfjsLib.PDFPageProxy, scale: number): P
 }
 
 function ocrRows(result: any): Array<{ quantity: number; name: string }> {
-  const text = result?.data?.text || ''
-  return text.split(/\r?\n/).flatMap(splitQuantityRuns)
+  return rowsFromOcrText(result?.data?.text)
+}
+
+function cancelled(): DOMException {
+  return new DOMException('Extraction cancelled', 'AbortError')
 }
 
 // ─── Main extraction ────────────────────────────────────────────────────────────
@@ -192,13 +181,16 @@ function ocrRows(result: any): Array<{ quantity: number; name: string }> {
 export async function extractPartsFromPdf(
   file: Blob,
   onProgress: (progress: ExtractionProgress) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: ExtractionOptions = {}
 ): Promise<ExtractionResult> {
+  const forceOcr = Boolean(options.forceOcr)
+  const ignoreCache = Boolean(options.ignoreCache)
   const bytes = new Uint8Array(await file.arrayBuffer())
   const hash = await fingerprint(bytes)
   const key = hash ? cacheKey(hash, file.size) : null
 
-  if (key) {
+  if (key && !ignoreCache && !forceOcr) {
     const cached = readCache(cacheStorage(), key)
     if (cached) {
       onProgress({
@@ -213,82 +205,124 @@ export async function extractPartsFromPdf(
   const pageCount = pdf.numPages
   const pageRows: Array<Array<{ quantity: number; name: string }>> = Array.from({ length: pageCount }, () => [])
   const scannedPages: number[] = []
-  let usedOcr = false
+  const textOnlyPages: number[] = []
 
   // Pass 1 — read text layers and note which pages need OCR.
   for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
-    if (signal?.aborted) throw new DOMException('Extraction cancelled', 'AbortError')
+    if (signal?.aborted) throw cancelled()
     onProgress({
       phase: 'reading', page: pageNumber, pages: pageCount,
       percent: Math.round((pageNumber / pageCount) * 30),
       detail: `Reading page ${pageNumber} of ${pageCount}`,
     })
 
-    const page = await pdf.getPage(pageNumber)
-    const textContent = await page.getTextContent()
-    const items = (textContent.items as any[]).filter(
-      (item): item is { str: string; transform: number[] } =>
-        typeof item?.str === 'string' && Array.isArray(item?.transform)
-    )
-    // pdf.js returns items in logical reading order; sorting by coordinates separates columns.
-    const text = items.map((item) => item.str.trim()).filter(Boolean).join(' ')
-    const found = splitQuantityRuns(text)
-
-    if (found.length === 0 && text.replace(/\s/g, '').length < 40) {
-      usedOcr = true
+    if (forceOcr) {
       onProgress({
         phase: 'ocr', page: pageNumber, pages: pageCount, percent: 30,
         detail: `Preparing scanned page ${pageNumber} of ${pageCount}`,
       })
       scannedPages.push(pageNumber)
+      continue
+    }
+
+    const page = await pdf.getPage(pageNumber)
+    const textContent = await page.getTextContent()
+    const items = textContent.items as any[]
+    const lines = textLines(items)
+    const found = rowsFromTextItems(items)
+    const compact = lines.join(' ').replace(/\s/g, '')
+
+    if (found.length === 0 && compact.length < 40) {
+      onProgress({
+        phase: 'ocr', page: pageNumber, pages: pageCount, percent: 30,
+        detail: `Preparing scanned page ${pageNumber} of ${pageCount}`,
+      })
+      scannedPages.push(pageNumber)
+    } else if (found.length === 0) {
+      // A text layer exists but uses an unsupported layout. Short documents get
+      // an automatic OCR pass; longer ones offer it from the empty state.
+      textOnlyPages.push(pageNumber)
     } else {
       pageRows[pageNumber - 1] = found
     }
     page.cleanup()
   }
 
+  if (!forceOcr && scannedPages.length === 0 && textOnlyPages.length > 0 && pageCount <= AUTO_OCR_MAX_PAGES) {
+    for (const pageNumber of textOnlyPages) {
+      if (signal?.aborted) throw cancelled()
+      onProgress({
+        phase: 'ocr', page: pageNumber, pages: pageCount, percent: 30,
+        detail: `Preparing scanned page ${pageNumber} of ${pageCount}`,
+      })
+      scannedPages.push(pageNumber)
+    }
+    textOnlyPages.length = 0
+  }
+
   // Pass 2 — OCR scanned pages in parallel batches. Rendering in batches keeps memory low:
   // a full-size page canvas can be tens of MB, so we never hold all pages at once.
   if (scannedPages.length > 0) {
-    if (signal?.aborted) throw new DOMException('Extraction cancelled', 'AbortError')
-    const scheduler = await getOcrScheduler()
-    const batchSize = workerCount()
-    let completed = 0
-    const report = (pageNumber: number) => {
-      completed += 1
-      const fraction = Math.min(1, completed / scannedPages.length)
-      onProgress({
-        phase: 'ocr', page: pageNumber, pages: pageCount,
-        percent: 30 + Math.round(fraction * 70),
-        detail: `Reading scanned page ${pageNumber} of ${pageCount} (${Math.min(completed, scannedPages.length)}/${scannedPages.length})`,
-      })
+    if (signal?.aborted) throw cancelled()
+    let scheduler: Scheduler
+    try {
+      scheduler = await getOcrScheduler()
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new Error(`OCR could not start (${detail}). Check that the public/tess folder is present.`)
     }
+
+    const batchSize = workerCount()
+    const total = scannedPages.length
+    let completed = 0
+    const percent = () => 30 + Math.round((completed / total) * 70)
 
     for (let i = 0; i < scannedPages.length; i += batchSize) {
       const batch = scannedPages.slice(i, i + batchSize)
       const canvases: Array<{ pageNumber: number; canvas: HTMLCanvasElement }> = []
       for (const pageNumber of batch) {
+        if (signal?.aborted) throw cancelled()
+        onProgress({
+          phase: 'ocr', page: pageNumber, pages: pageCount, percent: percent(),
+          detail: `Preparing scanned page ${pageNumber} of ${pageCount} (${completed}/${total})`,
+        })
         const page = await pdf.getPage(pageNumber)
         canvases.push({ pageNumber, canvas: await renderPageToCanvas(page, OCR_SCALE) })
         page.cleanup()
       }
 
       const results = await Promise.all(canvases.map(async ({ pageNumber, canvas }) => {
+        if (signal?.aborted) throw cancelled()
+        onProgress({
+          phase: 'ocr', page: pageNumber, pages: pageCount, percent: percent(),
+          detail: `Reading scanned page ${pageNumber} of ${pageCount} (${completed}/${total})`,
+        })
         const result = await scheduler.addJob('recognize', canvas, {}, { text: true })
-        report(pageNumber)
         return { pageNumber, rows: ocrRows(result) }
       }))
+
+      // Count each page once, even if it is retried below.
+      for (const item of results) {
+        completed += 1
+        onProgress({
+          phase: 'ocr', page: item.pageNumber, pages: pageCount, percent: percent(),
+          detail: `Read page ${item.pageNumber} of ${pageCount} (${completed}/${total})`,
+        })
+      }
 
       // Adaptive retry: a page that produced no parts at lower resolution gets one sharp pass.
       for (const item of results) {
         if (item.rows.length > 0) continue
-        if (signal?.aborted) throw new DOMException('Extraction cancelled', 'AbortError')
+        if (signal?.aborted) throw cancelled()
+        onProgress({
+          phase: 'ocr', page: item.pageNumber, pages: pageCount, percent: percent(),
+          detail: `Re-reading page ${item.pageNumber} at higher resolution (${completed}/${total})`,
+        })
         const page = await pdf.getPage(item.pageNumber)
         const sharp = await renderPageToCanvas(page, OCR_RETRY_SCALE)
         page.cleanup()
         const result = await scheduler.addJob('recognize', sharp, {}, { text: true })
         item.rows = ocrRows(result)
-        report(item.pageNumber)
       }
 
       for (const item of results) pageRows[item.pageNumber - 1] = item.rows
@@ -296,8 +330,15 @@ export async function extractPartsFromPdf(
   }
 
   await pdf.destroy()
-  if (signal?.aborted) throw new DOMException('Extraction cancelled', 'AbortError')
-  const result: ExtractionResult = { parts: toParts(pageRows.flat()), usedOcr, pageCount }
+  if (signal?.aborted) throw cancelled()
+  const parts = toParts(pageRows.flat())
+  const usedOcr = scannedPages.length > 0
+  const result: ExtractionResult = {
+    parts,
+    usedOcr,
+    pageCount,
+    suggestOcr: parts.length === 0 && textOnlyPages.length > 0,
+  }
   if (key) writeCache(cacheStorage(), key, result)
   return result
 }

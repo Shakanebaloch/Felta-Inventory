@@ -63,7 +63,7 @@ test('coresets are Incomplete when a set part was skipped or is not serviceable'
   const rowFor = (label) => page.getByRole('row').filter({ has: page.getByText(label, { exact: true }) })
 
   await expect(rowFor('Complete Kit')).toContainText('Completed')
-  await expect(rowFor('Complete Kit')).toContainText('In Stock')
+  await expect(rowFor('Complete Kit')).toContainText('Available')
 
   // The part was unchecked during Add Coreset, so no component row exists for it.
   await expect(rowFor('Skipped Kit')).toContainText('Incomplete')

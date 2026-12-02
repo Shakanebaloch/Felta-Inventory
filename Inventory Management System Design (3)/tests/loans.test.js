@@ -17,7 +17,7 @@ async function makeItem(qty = 10, serviceable = 10) {
 
 test('borrow reduces serviceable stock; return restores it; double return is rejected', async () => {
   const id = await makeItem();
-  const loan = await api(port, 'POST', '/loans', { property_number: id, borrower_name: 'Juan', borrower_contact: '555', quantity: 4, purpose: 'Class' }, token);
+  const loan = await api(port, 'POST', '/loans', { property_number: id, borrower_name: 'Juan', borrower_contact: '09171234567', quantity: 4, purpose: 'Class' }, token);
   assert.equal(loan.status, 201);
   const loanId = loan.body.id;
 
@@ -37,7 +37,7 @@ test('borrow reduces serviceable stock; return restores it; double return is rej
 
 test('borrowing more than available stock is refused', async () => {
   const id = await makeItem(3, 3);
-  const r = await api(port, 'POST', '/loans', { property_number: id, borrower_name: 'Ana', borrower_contact: '1', quantity: 5, purpose: 'x' }, token);
+  const r = await api(port, 'POST', '/loans', { property_number: id, borrower_name: 'Ana', borrower_contact: '09171234567', quantity: 5, purpose: 'x' }, token);
   assert.equal(r.status, 400);
   const afterGet = await api(port, 'GET', `/inventory/${id}`, undefined, token);
   assert.equal(afterGet.body.serviceable_quantity, 3);
@@ -45,7 +45,7 @@ test('borrowing more than available stock is refused', async () => {
 
 test('an item with an active loan cannot be deleted', async () => {
   const id = await makeItem(5, 5);
-  const loan = await api(port, 'POST', '/loans', { property_number: id, borrower_name: 'P', borrower_contact: '1', quantity: 1, purpose: 'x' }, token);
+  const loan = await api(port, 'POST', '/loans', { property_number: id, borrower_name: 'P', borrower_contact: '09171234567', quantity: 1, purpose: 'x' }, token);
   assert.equal(loan.status, 201);
   const del = await api(port, 'DELETE', `/inventory/${id}`, undefined, token);
   assert.equal(del.status, 409);
@@ -53,7 +53,7 @@ test('an item with an active loan cannot be deleted', async () => {
 
 test('loan follow-ups can be logged and listed', async () => {
   const id = await makeItem(5, 5);
-  const loan = await api(port, 'POST', '/loans', { property_number: id, borrower_name: 'P', borrower_contact: '1', quantity: 1, purpose: 'x' }, token);
+  const loan = await api(port, 'POST', '/loans', { property_number: id, borrower_name: 'P', borrower_contact: '09171234567', quantity: 1, purpose: 'x' }, token);
   const f = await api(port, 'POST', '/loan-follow-ups', { loan_id: loan.body.id, follow_up_method: 'Email', message: 'Please return' }, token);
   assert.equal(f.status, 201);
   const list = await api(port, 'GET', `/loans/${loan.body.id}/follow-ups`, undefined, token);
@@ -63,7 +63,7 @@ test('loan follow-ups can be logged and listed', async () => {
 
 test('borrow date rejects a future date and a due date before it; an explicit past date is kept', async () => {
   const id = await makeItem(10, 10);
-  const payload = { property_number: id, borrower_name: 'Ana', borrower_contact: '1', quantity: 1, purpose: 'Class' };
+  const payload = { property_number: id, borrower_name: 'Ana', borrower_contact: '09171234567', quantity: 1, purpose: 'Class' };
 
   const future = await api(port, 'POST', '/loans', { ...payload, date: '2999-01-01' }, token);
   assert.equal(future.status, 400);

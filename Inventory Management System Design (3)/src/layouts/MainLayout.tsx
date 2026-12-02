@@ -2,7 +2,6 @@ import * as React from "react"
 import { Outlet, NavLink, Link, useLocation } from "react-router"
 import { LayoutDashboard, Package2, Wrench, ArrowLeftRight, ScrollText, LogOut, Menu, X, Settings as SettingsIcon, ShieldAlert, DatabaseBackup } from "lucide-react"
 import feltaLogo from "@/imports/image-removebg-preview__2_.png"
-import NotificationBell from "@/components/NotificationBell"
 import { api, getCurrentUser, USER_UPDATED_EVENT, type AuthUser } from "@/lib/api"
 import { warmUpExtractors } from "@/lib/pdfExtract"
 
@@ -66,21 +65,14 @@ export default function MainLayout() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col overflow-hidden print:block print:overflow-visible">
-        {/* Top Header */}
-        <header className="h-16 border-b bg-card flex items-center justify-between px-4 sm:px-6 shrink-0 print:hidden">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              aria-label="Open menu"
-              onClick={() => setMenuOpen(true)}
-              className="md:hidden rounded-md p-2 text-muted-foreground hover:bg-muted"
-            >
-              <Menu size={20} />
-            </button>
-            <span className="md:hidden font-semibold">Felta Inventory</span>
-          </div>
-          <NotificationBell />
-        </header>
+        <button
+          type="button"
+          aria-label="Open menu"
+          onClick={() => setMenuOpen(true)}
+          className="md:hidden fixed left-4 top-4 z-30 rounded-md border bg-card p-2 text-muted-foreground shadow-sm hover:bg-muted print:hidden"
+        >
+          <Menu size={20} />
+        </button>
 
         {user?.using_default_password && (
           <div role="alert" className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 sm:px-6 py-2 text-sm text-amber-900 shrink-0 print:hidden">

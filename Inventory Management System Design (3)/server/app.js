@@ -209,7 +209,7 @@ function releaseLoanStock(db, loan, now) {
   if (asset.type === 'inventory_item') {
     receiveUnits(db, asset.id, loan.quantity, now);
   } else if (asset.type === 'core_set') {
-    db.prepare(`UPDATE core_sets SET status = 'In Stock', updated_at = ? WHERE id = ?`).run(now, asset.id);
+    db.prepare(`UPDATE core_sets SET status = 'Available', updated_at = ? WHERE id = ?`).run(now, asset.id);
   } else {
     db.prepare(`UPDATE core_set_components SET status = 'Available', updated_at = ? WHERE id = ? AND status = 'Borrowed'`).run(now, asset.id);
   }
@@ -808,7 +808,7 @@ export async function handleApiRequest(req, res) {
         description: rawBody.description || rawBody.desc || '',
         brand: rawBody.brand || '',
         location: rawBody.location || rawBody.loc || '',
-        status: rawBody.status || 'In Stock',
+        status: rawBody.status || 'Available',
         completion_status: rawBody.completion_status || rawBody.completionStatus || 'Incomplete',
         accountable_person_id: rawBody.accountable_person_id || null,
         accountable_person_name: rawBody.accountable_person_name || rawBody.personAccountable || '',
@@ -1091,6 +1091,10 @@ export async function handleApiRequest(req, res) {
           if (out.length > 0) {
             throw new HttpError(409, `Component(s) of this set are on loan: ${out.map((c) => c.id).join(', ')}.`);
           }
+          const csIds = [asset.id, ...trx.prepare(`SELECT id FROM core_set_components WHERE core_set_id = ?`).all(asset.id).map((c) => c.id)];
+          const placeholders = csIds.map(() => '?').join(',');
+          const openIncident = trx.prepare(`SELECT id FROM incidents WHERE property_number IN (${placeholders}) AND status != 'Resolved' LIMIT 1`).get(...csIds);
+          if (openIncident) throw new HttpError(409, `${asset.name} has an unresolved incident (${openIncident.id}) and cannot be borrowed until it is resolved.`);
         } else {
           if (asset.row.condition !== 'Serviceable') {
             throw new HttpError(400, `${asset.name} is not serviceable (${asset.row.condition}) and cannot be lent.`);
@@ -1123,7 +1127,7 @@ export async function handleApiRequest(req, res) {
         if (asset.type === 'inventory_item') {
           lendUnits(trx, asset.id, quantity, now);
         } else if (asset.type === 'core_set') {
-          trx.prepare(`UPDATE core_sets SET status = 'Out of Stock', updated_at = ? WHERE id = ?`).run(now, asset.id);
+          trx.prepare(`UPDATE core_sets SET status = 'Borrowed', updated_at = ? WHERE id = ?`).run(now, asset.id);
         } else {
           trx.prepare(`UPDATE core_set_components SET status = 'Borrowed', updated_at = ? WHERE id = ?`).run(now, asset.id);
         }
@@ -1206,7 +1210,7 @@ export async function handleApiRequest(req, res) {
         const next = {
           item_name: body.item_name || body.item || before.item_name,
           borrower_name: String(body.borrower_name || body.borrower || before.borrower_name).trim(),
-          borrower_contact: body.borrower_contact || body.contact || before.borrower_contact,
+          borrower_contact: String(body.borrower_contact || body.contact || before.borrower_contact || '').trim(),
           purpose: body.purpose || before.purpose,
           borrow_date: body.borrow_date || body.date || before.borrow_date,
           due_date: body.due_date || body.due || before.due_date,
@@ -1214,6 +1218,9 @@ export async function handleApiRequest(req, res) {
           return_condition: returned ? body.return_condition || body.condition || before.return_condition : before.return_condition,
           notes: body.notes ?? before.notes,
         };
+        if (!/^\d{11}$/.test(next.borrower_contact)) {
+          throw new HttpError(400, 'Contact number must be exactly 11 digits');
+        }
 
         if (returned) {
           const edited = Object.keys(next).filter((k) => k !== 'notes' && String(next[k] ?? '') !== String(before[k] ?? ''));
@@ -1354,16 +1361,6 @@ export async function handleApiRequest(req, res) {
         const quantity = Number(rawBody.quantity ?? rawBody.qty ?? 1);
         requireQuantityFor(asset, quantity);
 
-        // The Add Incident form only offers coresets that are still on loan; reject a
-        // property number that doesn't match an open borrow record for a coreset.
-        const borrowed = trx.prepare(`
-          SELECT id FROM loans
-          WHERE property_number = ? AND item_type = 'core_set' AND status != 'Returned'
-          ORDER BY created_at DESC, rowid DESC LIMIT 1
-        `).get(asset.id);
-        if (!borrowed) {
-          throw new HttpError(400, `${asset.id} is not a currently borrowed coreset. Pick one from the list of borrowed coresets.`);
-        }
 
         const d = validate(incidentSchema, {
           id: rawBody.id ? String(rawBody.id).trim() : undefined,

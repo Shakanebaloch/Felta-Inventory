@@ -94,6 +94,7 @@ class StringSchema extends BaseSchema {
     this._min = null;
     this._max = null;
     this._isEmail = false;
+    this._regex = null;
   }
 
   min(n, msg) {
@@ -117,6 +118,13 @@ class StringSchema extends BaseSchema {
     return s;
   }
 
+  regex(pattern, msg) {
+    const s = Object.create(Object.getPrototypeOf(this));
+    Object.assign(s, this);
+    s._regex = { pattern, msg: msg || 'Invalid format' };
+    return s;
+  }
+
   _validate(val, path, issues) {
     if (typeof val !== 'string') {
       issues.push({ path, message: `Expected string, received ${typeof val}` });
@@ -130,6 +138,9 @@ class StringSchema extends BaseSchema {
     }
     if (this._isEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
       issues.push({ path, message: typeof this._isEmail === 'string' ? this._isEmail : 'Invalid email format' });
+    }
+    if (this._regex && !this._regex.pattern.test(val)) {
+      issues.push({ path, message: this._regex.msg });
     }
     return val;
   }

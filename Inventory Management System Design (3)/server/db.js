@@ -39,6 +39,39 @@ function ensureOperatorAccount(db) {
  * 'Pending Approval' / 'Approved' / 'Completed'. The CHECK constraint is now
  * 'Waiting for Replacement' / 'Completed', so rebuild the table and map the values.
  */
+/**
+ * One-time, idempotent migration: older databases stored core set statuses as
+ * 'In Stock' / 'Low Stock' / 'Out of Stock'. Coresets now use 'Available' / 'Borrowed'.
+ */
+function migrateCoreSetStatus(db) {
+  try {
+    const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='core_sets'").get();
+    if (!row || !row.sql || !row.sql.includes('In Stock')) return;
+
+    db.exec('PRAGMA foreign_keys=OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    db.exec('ALTER TABLE core_sets RENAME TO core_sets__old;');
+    db.exec(fs.readFileSync(SCHEMA_PATH, 'utf8'));
+    db.exec(`INSERT INTO core_sets (id, category, description, brand, location, status, completion_status, accountable_person_id, accountable_person_name, acquisition_date, notes, created_at, updated_at)
+      SELECT id, category, description, brand, location,
+        CASE
+          WHEN status = 'Borrowed' OR status = 'Out of Stock' THEN 'Borrowed'
+          ELSE 'Available'
+        END,
+        completion_status, accountable_person_id, accountable_person_name, acquisition_date, notes, created_at, updated_at
+      FROM core_sets__old;`);
+    db.exec('DROP TABLE core_sets__old;');
+    db.exec('COMMIT;');
+    db.exec('PRAGMA foreign_keys=ON;');
+    console.log('🔧 Migrated core_sets.status to "Available" / "Borrowed"');
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+    try { db.exec('PRAGMA foreign_keys=ON;'); } catch { /* ignore */ }
+    console.error('Core set status migration failed:', err);
+    throw err;
+  }
+}
+
 function migrateReplacementStatus(db) {
   try {
     const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='replacements'").get();
@@ -92,6 +125,7 @@ export function getDb() {
       }
     }
 
+    migrateCoreSetStatus(db);
     migrateReplacementStatus(db);
 
     const created = ensureOperatorAccount(db);
