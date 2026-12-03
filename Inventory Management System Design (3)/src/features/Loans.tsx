@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button"
 import { Badge } from "@/components/ui/Badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table"
 import { Modal } from "@/components/ui/Modal"
+import ConfirmDialog from "@/components/ui/ConfirmDialog"
 import { Plus, Download, Filter, ArrowLeftRight, CheckCircle, Eye, Edit, AlertCircle, Trash2 } from "lucide-react"
 import { api } from "@/lib/api"
 import { daysBetween, downloadCsv, errorMessage, formatDateTime, localDate, matchesSearch } from "@/lib/utils"
@@ -192,6 +193,7 @@ function FollowUpModal({ loan, onClose }: { loan: Loan; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState<FollowUp | null>(null)
   const daysLate = Math.max(0, daysBetween(loan.due, localDate()))
 
   const loadHistory = () =>
@@ -201,14 +203,9 @@ function FollowUpModal({ loan, onClose }: { loan: Loan; onClose: () => void }) {
     loadHistory()
   }, [loan.id])
 
-  const deleteFollowUp = async (fid: string) => {
-    if (!window.confirm(`Delete this follow-up? This cannot be undone.`)) return
-    try {
-      await api.delete(`/loan-follow-ups/${fid}`)
-      await loadHistory()
-    } catch (err) {
-      setError(errorMessage(err))
-    }
+  const deleteFollowUp = async (followUp: FollowUp) => {
+    await api.delete(`/loan-follow-ups/${followUp.id}`)
+    await loadHistory()
   }
 
   const save = async () => {
@@ -264,7 +261,7 @@ function FollowUpModal({ loan, onClose }: { loan: Loan; onClose: () => void }) {
             <ul className="space-y-2 max-h-40 overflow-y-auto">
               {history.map(h => (
                 <li key={h.id} className="rounded-md bg-muted/60 px-3 py-2 text-xs relative">
-                  <button className="absolute top-1 right-1 text-red-600 hover:text-red-800" title="Delete follow-up" onClick={() => deleteFollowUp(h.id)}>
+                  <button className="absolute top-1 right-1 text-red-600 hover:text-red-800" title="Delete follow-up" onClick={() => setConfirmDelete(h)}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                   <div className="font-medium">{h.follow_up_method} · <span className="text-muted-foreground font-normal">{formatDateTime(h.created_at)}</span></div>
@@ -281,6 +278,18 @@ function FollowUpModal({ loan, onClose }: { loan: Loan; onClose: () => void }) {
             <AlertCircle className="mr-2 h-4 w-4" />{busy ? "Saving..." : "Log Follow-Up"}
           </Button>
         </div>
+
+        {confirmDelete && (
+          <ConfirmDialog
+            title="Delete this follow-up?"
+            description={`${confirmDelete.follow_up_method} · ${formatDateTime(confirmDelete.created_at)}`}
+            message="This follow-up will be removed. This cannot be undone."
+            confirmLabel="Delete"
+            busyLabel="Deleting..."
+            onClose={() => setConfirmDelete(null)}
+            onConfirm={() => deleteFollowUp(confirmDelete)}
+          />
+        )}
       </div>
     </Modal>
   )
@@ -295,6 +304,7 @@ type ModalState =
   | { kind: "editLoan"; loan: Loan }
   | { kind: "processReturn"; loan: Loan }
   | { kind: "followUp"; loan: Loan }
+  | { kind: "deleteLoan"; loan: Loan }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
@@ -370,11 +380,7 @@ export default function Loans() {
     }))
 
   const deleteLoan = (loan: Loan) => {
-    const detail = loan.status === "Returned"
-      ? "This returned loan record will be removed. This cannot be undone."
-      : "This loan is still out. Deleting it will cancel the loan and restore stock. This cannot be undone."
-    if (!window.confirm(`Delete loan ${loan.id}?\n\n${detail}`)) return
-    attempt(() => api.delete(`/loans/${loan.id}`))
+    setModal({ kind: "deleteLoan", loan })
   }
 
   const activeLoans = loans.filter(l => l.status !== "Returned")
@@ -556,6 +562,21 @@ export default function Loans() {
       {modal.kind === "editLoan" && <LoanFormModal initial={modal.loan} title="Edit Loan Record" onSave={saveLoan} onClose={close} error={error} />}
       {modal.kind === "processReturn" && <ProcessReturnModal loan={modal.loan} onClose={close} onConfirm={handleReturn} error={error} />}
       {modal.kind === "followUp" && <FollowUpModal loan={modal.loan} onClose={close} />}
+      {modal.kind === "deleteLoan" && (
+        <ConfirmDialog
+          title={`Delete loan ${modal.loan.id}?`}
+          message={modal.loan.status === "Returned"
+            ? "This returned loan record will be removed. This cannot be undone."
+            : "This loan is still out. Deleting it will cancel the loan and restore stock. This cannot be undone."}
+          confirmLabel="Delete"
+          busyLabel="Deleting..."
+          onClose={close}
+          onConfirm={async () => {
+            await api.delete(`/loans/${modal.loan.id}`)
+            loadLoans()
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -97,10 +97,15 @@ async function throwForResponse(res: Response, endpoint: string): Promise<never>
   }
 
   const errorBody = await res.json().catch(() => ({}));
+  // A generic 500 keeps the real reason in `message`; show that instead of "Internal Server Error".
+  const generic = errorBody.error === 'Internal Server Error';
   const message =
     errorBody.details && Array.isArray(errorBody.details)
       ? errorBody.details.map((d: any) => `${d.field}: ${d.message}`).join(', ')
-      : errorBody.error || errorBody.message || `Request failed with status ${res.status}`;
+      : (generic ? errorBody.message : errorBody.error) ||
+        errorBody.message ||
+        errorBody.error ||
+        `Request failed with status ${res.status}`;
   throw new Error(message);
 }
 

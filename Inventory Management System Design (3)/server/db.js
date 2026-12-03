@@ -39,6 +39,18 @@ function ensureOperatorAccount(db) {
  * 'Pending Approval' / 'Approved' / 'Completed'. The CHECK constraint is now
  * 'Waiting for Replacement' / 'Completed', so rebuild the table and map the values.
  */
+// The component triggers UPDATE core_sets. Renaming core_sets makes SQLite rewrite them to
+// the old table name, so they must be dropped before a rename and recreated by schema.sql after.
+const CORE_SET_TRIGGERS = [
+  'trg_coreset_comp_insert',
+  'trg_coreset_comp_update',
+  'trg_coreset_comp_delete',
+];
+
+function dropCoreSetTriggers(db) {
+  for (const name of CORE_SET_TRIGGERS) db.exec(`DROP TRIGGER IF EXISTS ${name};`);
+}
+
 /**
  * One-time, idempotent migration: older databases stored core set statuses as
  * 'In Stock' / 'Low Stock' / 'Out of Stock'. Coresets now use 'Available' / 'Borrowed'.
@@ -50,6 +62,7 @@ function migrateCoreSetStatus(db) {
 
     db.exec('PRAGMA foreign_keys=OFF;');
     db.exec('BEGIN IMMEDIATE;');
+    dropCoreSetTriggers(db);
     db.exec('ALTER TABLE core_sets RENAME TO core_sets__old;');
     db.exec(fs.readFileSync(SCHEMA_PATH, 'utf8'));
     db.exec(`INSERT INTO core_sets (id, category, description, brand, location, status, completion_status, accountable_person_id, accountable_person_name, acquisition_date, notes, created_at, updated_at)
@@ -99,6 +112,77 @@ function migrateReplacementStatus(db) {
   }
 }
 
+// Child tables whose REFERENCES clause was rewritten to core_sets__old by an older run of
+// migrateCoreSetStatus. They are rebuilt by repairCoreSetReferences below.
+const CORE_SET_DEPENDENT_TABLES = ['core_set_components', 'set_coresets'];
+
+/**
+ * Repair databases where an older run of migrateCoreSetStatus renamed core_sets while foreign
+ * keys were enforced. SQLite rewrote the trigger bodies and the child tables' REFERENCES clauses
+ * to core_sets__old, then the migration dropped that table, so every insert fails with
+ * "no such table: main.core_sets__old". Rebuild the affected tables and triggers from schema.sql.
+ * Idempotent: does nothing once no object mentions core_sets__old.
+ */
+function repairCoreSetReferences(db) {
+  const broken = db.prepare(`
+    SELECT type, name FROM sqlite_master WHERE sql LIKE '%core_sets__old%'
+  `).all();
+  if (broken.length === 0) return;
+
+  const triggerNames = new Set(CORE_SET_TRIGGERS);
+  const unexpected = broken.filter((o) =>
+    !(o.type === 'trigger' && triggerNames.has(o.name)) &&
+    !(o.type === 'table' && CORE_SET_DEPENDENT_TABLES.includes(o.name))
+  );
+  if (unexpected.length > 0) {
+    throw new Error(
+      `Cannot repair unexpected core_sets__old references: ${unexpected.map((o) => `${o.type} ${o.name}`).join(', ')}`
+    );
+  }
+  const tables = CORE_SET_DEPENDENT_TABLES.filter((name) =>
+    broken.some((o) => o.type === 'table' && o.name === name)
+  );
+
+  try {
+    db.exec('PRAGMA foreign_keys=OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+
+    const saved = tables.map((name) => {
+      const columns = db.prepare(`PRAGMA table_info(${name})`).all().map((c) => c.name);
+      return { name, columns, rows: db.prepare(`SELECT * FROM ${name}`).all() };
+    });
+
+    dropCoreSetTriggers(db);
+    for (const { name } of saved) db.exec(`DROP TABLE ${name};`);
+    // Recreates the dropped tables plus their indexes and all three triggers, all with the
+    // correct core_sets references.
+    db.exec(fs.readFileSync(SCHEMA_PATH, 'utf8'));
+
+    for (const { name, columns, rows } of saved) {
+      const insert = db.prepare(
+        `INSERT INTO ${name} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`
+      );
+      for (const row of rows) insert.run(...columns.map((c) => row[c]));
+    }
+
+    for (const { name } of saved) {
+      const violations = db.prepare(`PRAGMA foreign_key_check(${name})`).all();
+      if (violations.length > 0) {
+        throw new Error(`Foreign key check failed for ${name}: ${JSON.stringify(violations)}`);
+      }
+    }
+
+    db.exec('COMMIT;');
+    db.exec('PRAGMA foreign_keys=ON;');
+    console.log(`🔧 Repaired core set schema (${saved.map((t) => t.name).join(', ') || 'triggers'})`);
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+    try { db.exec('PRAGMA foreign_keys=ON;'); } catch { /* ignore */ }
+    console.error('Core set schema repair failed:', err);
+    throw err;
+  }
+}
+
 export function getDb() {
   if (!dbInstance) {
     // Ensure directory exists
@@ -127,6 +211,7 @@ export function getDb() {
 
     migrateCoreSetStatus(db);
     migrateReplacementStatus(db);
+    repairCoreSetReferences(db);
 
     const created = ensureOperatorAccount(db);
     if (created) {

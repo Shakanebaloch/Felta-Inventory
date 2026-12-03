@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button"
 import { Badge } from "@/components/ui/Badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table"
 import { Modal } from "@/components/ui/Modal"
+import ConfirmDialog from "@/components/ui/ConfirmDialog"
 import { Plus, Download, Filter, AlertTriangle, Wrench, RefreshCw, Eye, Edit, MoreVertical, CheckCircle, Trash2 } from "lucide-react"
 import { api } from "@/lib/api"
 import { downloadCsv, errorMessage, localDate, matchesSearch } from "@/lib/utils"
@@ -496,6 +497,16 @@ const newReplacement = (from?: Incident): ReplacementRecord => ({
   incidentId: from?.id ?? null
 })
 
+function deleteRecordCopy(kind: "incident" | "repair" | "replacement", id: string) {
+  const label = kind === "incident" ? "incident" : kind === "repair" ? "repair" : "replacement"
+  const message = kind === "incident"
+    ? "Its stock hold is released. Any repairs/replacements filed against it will keep going for the same item and quantity. This cannot be undone."
+    : kind === "repair"
+      ? "This repair will be removed. This cannot be undone."
+      : "Its stock hold is released. This replacement record will be removed. This cannot be undone."
+  return { title: `Delete ${label} ${id}?`, message }
+}
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 type ModalState =
@@ -510,6 +521,8 @@ type ModalState =
   | { kind: "addReplacement"; from?: Incident }
   | { kind: "viewReplacement"; item: ReplacementRecord }
   | { kind: "editReplacement"; item: ReplacementRecord }
+  | { kind: "deleteRecord"; recordKind: "incident" | "repair" | "replacement"; id: string }
+  | { kind: "completeReplacement"; item: ReplacementRecord }
 
 export default function Incidents() {
   const [activeTab, setActiveTab] = useState("incidents")
@@ -607,25 +620,20 @@ export default function Incidents() {
   }
 
   const deleteRecord = (kind: "incident" | "repair" | "replacement", id: string) => {
-    const detail = kind === "incident"
-      ? "Its stock hold is released. Any repairs/replacements filed against it will keep going for the same item and quantity. This cannot be undone."
+    setModal({ kind: "deleteRecord", recordKind: kind, id })
+  }
+
+  const confirmDeleteRecord = async (kind: "incident" | "repair" | "replacement", id: string) => {
+    await (kind === "incident"
+      ? api.delete(`/incidents/${id}`)
       : kind === "repair"
-      ? "This repair will be removed. This cannot be undone."
-      : "Its stock hold is released. This replacement record will be removed. This cannot be undone."
-    const label = kind === "incident" ? "incident" : kind === "repair" ? "repair" : "replacement"
-    if (!window.confirm(`Delete ${label} ${id}?\n\n${detail}`)) return
-    attempt(() =>
-      kind === "incident"
-        ? api.delete(`/incidents/${id}`)
-        : kind === "repair"
         ? api.delete(`/repairs/${id}`)
-        : api.delete(`/replacements/${id}`)
-    )
+        : api.delete(`/replacements/${id}`))
+    loadData()
   }
 
   const completeReplacement = (r: ReplacementRecord) => {
-    if (!window.confirm(`Complete replacement ${r.id}?\n\n${r.qty} unit(s) of ${r.desc} return to serviceable stock.`)) return
-    attempt(() => api.post(`/replacements/${r.id}/complete`, {}))
+    setModal({ kind: "completeReplacement", item: r })
   }
 
   const handleResolve = (id: string, data: { date: string; notes: string }) =>
@@ -642,14 +650,17 @@ export default function Incidents() {
   const filtersActive = Boolean(search || statusFilter)
   const byStatus = <T extends { status: string }>(rows: T[]) => rows.filter(r => !statusFilter || r.status === statusFilter)
 
-  const shownIncidents = byStatus(incidents).filter(i => matchesSearch(search, i.id, i.desc, i.prop, i.cat, i.type, i.cond, i.loc, i.reportedBy, i.notes))
+  const tabIncidents = activeTab === "done"
+    ? incidents.filter(i => i.status === "Resolved")
+    : incidents.filter(i => i.status !== "Resolved")
+  const shownIncidents = byStatus(tabIncidents).filter(i => matchesSearch(search, i.id, i.desc, i.prop, i.cat, i.type, i.cond, i.loc, i.reportedBy, i.notes))
   const shownRepairs = byStatus(repairs).filter(r => matchesSearch(search, r.id, r.desc, r.prop, r.cat, r.technician, r.priority, r.notes, r.incidentId))
   const shownReplacements = byStatus(replacements).filter(r => matchesSearch(search, r.id, r.desc, r.prop, r.cat, r.reason, r.requestedBy, r.notes, r.incidentId))
-  const shownCount = activeTab === "incidents" ? shownIncidents.length : activeTab === "repair" ? shownRepairs.length : shownReplacements.length
+  const shownCount = activeTab === "incidents" || activeTab === "done" ? shownIncidents.length : activeTab === "repair" ? shownRepairs.length : shownReplacements.length
 
   const exportCsv = () => {
-    if (activeTab === "incidents") {
-      downloadCsv(`incidents-${localDate()}.csv`, shownIncidents.map(i => ({
+    if (activeTab === "incidents" || activeTab === "done") {
+      downloadCsv(`${activeTab === "done" ? "incidents-done" : "incidents"}-${localDate()}.csv`, shownIncidents.map(i => ({
         "Incident ID": i.id, Date: i.date, Equipment: i.desc, "Property No.": i.prop, Category: i.cat, Quantity: i.qty,
         Condition: i.cond, Type: i.type, Location: i.loc, Status: i.status, "Reported By": i.reportedBy, Notes: i.notes,
       })))
@@ -673,6 +684,7 @@ export default function Incidents() {
     else if (activeTab === "repair") setModal({ kind: "addRepair" })
     else setModal({ kind: "addReplacement" })
   }
+  const deleteCopy = modal.kind === "deleteRecord" ? deleteRecordCopy(modal.recordKind, modal.id) : null
 
   return (
     <div className="space-y-6">
@@ -685,7 +697,7 @@ export default function Incidents() {
           <Button variant="outline" onClick={exportCsv} disabled={shownCount === 0}>
             <Download className="mr-2 h-4 w-4" />Export CSV
           </Button>
-          <Button onClick={onAdd}><Plus className="mr-2 h-4 w-4" />{addLabel}</Button>
+          {activeTab !== "done" && <Button onClick={onAdd}><Plus className="mr-2 h-4 w-4" />{addLabel}</Button>}
         </div>
       </div>
 
@@ -713,7 +725,7 @@ export default function Incidents() {
       </div>
 
       <div className="flex space-x-1 border-b">
-        {[["incidents", "Incidents"], ["repair", "Repairs"], ["replacement", "Replacements"]].map(([v, l]) => (
+        {[["incidents", "Incidents"], ["repair", "Repairs"], ["replacement", "Replacements"], ["done", "Done"]].map(([v, l]) => (
           <button key={v} onClick={() => switchTab(v)}
             className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors ${activeTab === v ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
             {l}
@@ -724,12 +736,14 @@ export default function Incidents() {
       <Card className="p-4 flex flex-col sm:flex-row gap-4">
         <SearchInput value={search} onChange={setSearch} placeholder="Search by ID, equipment, property number, technician, reporter..." />
         <div className="flex flex-wrap items-center gap-2">
-          <select aria-label="Filter by status" className={filterSelectCls} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
-            <option value="">All Statuses</option>
-            {activeTab === "incidents" && <><option>Repairable</option><option>For Replacement</option><option>Under Repair</option><option>Resolved</option></>}
-            {activeTab === "repair" && <><option>Pending Pickup</option><option>In Progress</option><option>Completed</option></>}
-            {activeTab === "replacement" && <><option>Waiting for Replacement</option><option>Completed</option></>}
-          </select>
+          {activeTab !== "done" && (
+            <select aria-label="Filter by status" className={filterSelectCls} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+              <option value="">All Statuses</option>
+              {activeTab === "incidents" && <><option>Repairable</option><option>For Replacement</option><option>Under Repair</option></>}
+              {activeTab === "repair" && <><option>Pending Pickup</option><option>In Progress</option><option>Completed</option></>}
+              {activeTab === "replacement" && <><option>Waiting for Replacement</option><option>Completed</option></>}
+            </select>
+          )}
           <Button variant="outline" size="sm" onClick={clearFilters} disabled={!filtersActive} title="Clear search and filters">
             <Filter className="mr-1.5 h-4 w-4" />Clear
           </Button>
@@ -737,7 +751,7 @@ export default function Incidents() {
       </Card>
 
       <Card>
-        {activeTab === "incidents" && (
+        {(activeTab === "incidents" || activeTab === "done") && (
           <Table>
             <TableHeader>
               <TableRow>
@@ -755,7 +769,15 @@ export default function Incidents() {
             </TableHeader>
             <TableBody>
               {shownIncidents.length === 0 && (
-                <EmptyRow colSpan={10} filtered={incidents.length > 0} empty="No incidents have been reported. Click “Add Incident” to log one." />
+                <EmptyRow
+                  colSpan={10}
+                  filtered={tabIncidents.length > 0}
+                  empty={activeTab === "done"
+                    ? "No incidents are marked as done. Resolved incidents appear here."
+                    : incidents.length > 0
+                      ? "No open incidents. Resolved incidents appear in the Done tab."
+                      : "No incidents have been reported. Click “Add Incident” to log one."}
+                />
               )}
               {shownIncidents.map(inc => (
                 <TableRow key={inc.id}>
@@ -909,6 +931,30 @@ export default function Incidents() {
       {modal.kind === "addReplacement" && <ReplacementFormModal initial={newReplacement(modal.from)} title={modal.from ? `Request Replacement for ${modal.from.id}` : "Add Replacement Request"} onSave={saveReplacement} onClose={close} error={error} />}
       {modal.kind === "viewReplacement" && <ViewReplacementModal item={modal.item} onClose={close} />}
       {modal.kind === "editReplacement" && <ReplacementFormModal initial={modal.item} title="Edit Replacement Request" onSave={saveReplacement} onClose={close} error={error} />}
+      {modal.kind === "deleteRecord" && deleteCopy && (
+        <ConfirmDialog
+          title={deleteCopy.title}
+          message={deleteCopy.message}
+          confirmLabel="Delete"
+          busyLabel="Deleting..."
+          onClose={close}
+          onConfirm={() => confirmDeleteRecord(modal.recordKind, modal.id)}
+        />
+      )}
+      {modal.kind === "completeReplacement" && (
+        <ConfirmDialog
+          title={`Complete replacement ${modal.item.id}?`}
+          message={`${modal.item.qty} unit(s) of ${modal.item.desc} return to serviceable stock.`}
+          confirmLabel="Complete Replacement"
+          busyLabel="Completing..."
+          tone="success"
+          onClose={close}
+          onConfirm={async () => {
+            await api.post(`/replacements/${modal.item.id}/complete`, {})
+            loadData()
+          }}
+        />
+      )}
     </div>
   )
 }
